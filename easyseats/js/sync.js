@@ -227,6 +227,13 @@ import { toast } from './ui.js';
 
   function onChartUpdated(info) {
     if (!chart || !info) return;
+    // 控制台换绑了云名单：名单内容全变了，只改字段不够 —— 整表重载（格局不变，
+    // 但学生名单、排座结果、职位都要重新取一次）。
+    if (info.list_id !== undefined && Number(info.list_id) !== Number(chart.list_id)) {
+      toast('绑定的名单已被更换，正在重新加载…');
+      loadChart(chart.chart_id);
+      return;
+    }
     if (info.name !== undefined) chart.name = info.name;
     if (info.allow_empty !== undefined) chart.allow_empty = info.allow_empty;
     const item = chartList.find(c => c.chart_id === chart.chart_id);

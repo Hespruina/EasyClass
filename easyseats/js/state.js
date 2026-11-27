@@ -174,15 +174,22 @@
   export let dragSwap = null;   // { from, ghost, target }
 
   /* ================================================================
-   *  导出 A4 座位表图片（手动排座模式）
+   *  导出座位表图片（手动排座模式）
    *  纯 Canvas 绘制，不依赖任何外部库：
    *    · 纯白背景 + 浅灰描边座位 + 深色姓名，打印 / 投屏都清晰
-   *    · 按 A4 纸张比例（210×297mm）出图，根据座位整体形状自动选横版 / 竖版
+   *    · 纸张可选 A4 / A3 / A5 / Letter，方向可选 自动 / 竖版 / 横版
+   *    · 横版且横向尚有余量时，座位框拉成横向长方形，姓名能写更大
    *    · 内容整体居中缩放，姓名自动折行缩放字号
    * ================================================================ */
 
-  export const A4_SHORT = 1240;                                  // A4 短边像素（≈150dpi）
-  export const A4_LONG  = Math.round(A4_SHORT * 297 / 210);      // A4 长边像素
+  export const EXPORT_DPI = 150;      // 出图分辨率：150dpi 打印已足够清晰
+  // 纸张尺寸（mm，纵向摆放的短边 × 长边）；实际图片像素由 EXPORT_DPI 换算
+  export const EXPORT_PAPERS = {
+    A4:     { label: 'A4',     short: 210,   long: 297 },
+    A3:     { label: 'A3',     short: 297,   long: 420 },
+    A5:     { label: 'A5',     short: 148,   long: 210 },
+    Letter: { label: 'Letter', short: 215.9, long: 279.4 }
+  };
   export const EXPORT_FONT = '"Noto Sans SC","PingFang SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif';
 
   /* ================================================================

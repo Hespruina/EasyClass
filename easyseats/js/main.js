@@ -34,7 +34,7 @@ import { arrangeAndSave } from './arrange.js';
 import {
   assignNameToSeat, cancelSwap, clearAllNames, closeNamePicker, renderNamePicker, setPickedSeat
 } from './swap.js';
-import { exportSeatImage } from './export.js';
+import { openExportDialog } from './export.js';
 import { applyModeUI, goConsole, markLayoutSaved, reloadChart, switchMode } from './mode.js';
 import {
   hideSearchBar, onSearchInput, onSearchKeydown, onSearchResultsClick, toggleSearchBar
@@ -437,7 +437,7 @@ import { disconnect as syncDisconnect } from './sync.js';
   tabLayout.addEventListener('click', () => { if (!tabLayout.disabled) switchMode(true); });
 
   clearNamesBtn.addEventListener('click', clearAllNames);
-  exportBtn.addEventListener('click', exportSeatImage);
+  exportBtn.addEventListener('click', openExportDialog);
 
   reloadBtn.addEventListener('click', () => {
     if (chart) reloadChart(chart.chart_id);

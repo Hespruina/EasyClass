@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "defaultVolume": 0.7,
+  "tracks": {
+    "idle": {
+      "title": "Tick-Tock",
+      "artist": "Hans Zimmer",
+      "file": "Tick-Tock - Hans Zimmer.mp3",
+      "size": 19956858,
+      "trimStart": 128,
+      "trimEnd": 70
+    },
+    "draw": {
+      "title": "Victory",
+      "artist": "Two Steps From Hell / Thomas Bergersen",
+      "file": "Victory - Two Steps From Hell&Thomas Bergersen.mp3",
+      "size": 12821051
+    }
+  }
+}

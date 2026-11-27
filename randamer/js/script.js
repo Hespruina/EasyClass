@@ -925,6 +925,9 @@ function kaishiSuijiDianming() {
 
     shifouzaiyunxing = true;
 
+    // 背景音乐：起抽时把音量平滑抬高（未开启音乐时是空转，见 js/music.js）
+    if (window.RandamerMusic) { window.RandamerMusic.onDrawStart(); }
+
     // 隐藏"开始"按钮，显示"停止"按钮
     kaishianniu.classList.add('yincang');
     kaishianniu.classList.remove('chuxian');
@@ -955,6 +958,9 @@ function kaishiSuijiDianming() {
 function tingzhiSuijiDianming() {
     if (!shifouzaiyunxing) return; // 如果没有在运行，则不执行
     shifouzaiyunxing = false;
+
+    // 背景音乐：抽选结束后平滑还原到"未抽选"的较低音量
+    if (window.RandamerMusic) { window.RandamerMusic.onDrawEnd(); }
 
     const kaishianniu = document.getElementById('kaishianniu');
     const tingzhianniu = document.getElementById('tingzhianniu');

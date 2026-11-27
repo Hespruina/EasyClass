@@ -3113,6 +3113,245 @@ footer {
     font-size: 0.9em;
 }
 
+/* ===== 背景音乐：左下角第四颗圆球，播放时向右展开为胶囊 =====
+   三态：off（暗底 + 青环）/ loading（球内水位线 = 下载进度）/ on（实心青底 + 胶囊 + 音量滑杆） */
+.music-dock-container {
+    position: absolute;
+    bottom: 20px;
+    left: 170px;
+    z-index: 1000;
+}
+
+.music-dock-container .tooltip-bubble {
+    top: -55px;
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.3s, visibility 0.3s;
+}
+
+.music-dock-container:hover .tooltip-bubble {
+    opacity: 1;
+    visibility: visible;
+}
+
+/* 下载中 / 播放中不弹吐司：会挡住水位与滑杆 */
+.music-dock-container.is-loading .tooltip-bubble,
+.music-dock-container.is-on .tooltip-bubble {
+    opacity: 0;
+    visibility: hidden;
+}
+
+.music-dock {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: rgba(28, 28, 28, 0.9);
+    overflow: hidden;
+    transition: width 0.46s cubic-bezier(0.22, 0.9, 0.28, 1),
+                background-color 0.3s ease,
+                transform 0.3s ease;
+}
+
+/* 青环用伪元素画，压在球内水位线之上（子元素比内阴影晚绘，否则水会盖掉环） */
+.music-dock::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px rgba(69, 243, 255, 0.7);
+    pointer-events: none;
+    transition: box-shadow 0.3s ease;
+}
+
+.music-dock-container:not(.is-on):hover .music-dock {
+    transform: scale(1.06);
+}
+
+/* 球体（收起时就是整颗球，展开后固定住在胶囊左端当"球头"） */
+.music-ball {
+    position: relative;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    border-radius: 50%;
+    overflow: hidden;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.music-note {
+    position: relative;
+    z-index: 2;
+    width: 22px;
+    height: 22px;
+    fill: #45f3ff;
+    transition: fill 0.25s ease, transform 0.25s ease;
+}
+
+.music-ball:hover .music-note {
+    transform: scale(1.1);
+}
+
+/* 关闭态：音符上叠一道「叉」。先用底色粗线在音符上挖出缺口，再压一条细的青色斜线，
+   避免同色叠同色看不出斜杠。下载中 / 播放中隐藏。 */
+.music-note-gap,
+.music-note-slash {
+    fill: none;
+    stroke-linecap: round;
+    transition: opacity 0.2s ease;
+}
+
+.music-note-gap {
+    stroke: #1d1d1d;
+    stroke-width: 5;
+}
+
+.music-note-slash {
+    stroke: #45f3ff;
+    stroke-width: 2.2;
+}
+
+.music-dock-container.is-loading .music-note-gap,
+.music-dock-container.is-loading .music-note-slash,
+.music-dock-container.is-on .music-note-gap,
+.music-dock-container.is-on .music-note-slash {
+    opacity: 0;
+}
+
+/* 球内水位线：高度 = 已下载比例，水面有一道会轻轻起伏的高光线 */
+.music-water {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    height: 0;
+    background: linear-gradient(180deg, rgba(69, 243, 255, 0.62), rgba(69, 243, 255, 0.2));
+    transition: height 0.32s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.35s ease;
+}
+
+.music-water::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -1px;
+    height: 2px;
+    background: #a8fbff;
+    animation: musicWaterBob 2.6s ease-in-out infinite;
+}
+
+@keyframes musicWaterBob {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-1.5px); }
+}
+
+.music-dock-container.is-on .music-dock {
+    width: 170px;
+    background: #45f3ff;
+}
+
+.music-dock-container.is-on .music-dock::after {
+    box-shadow: none;
+}
+
+.music-dock-container.is-on .music-note {
+    fill: #23242a;
+}
+
+.music-dock-container.is-on .music-water {
+    opacity: 0;
+}
+
+/* 胶囊右侧的音量滑杆：宽度固定，靠胶囊变宽逐渐"露出来" */
+.music-fader {
+    flex: 0 0 130px;
+    width: 130px;
+    padding: 0 12px 0 4px;
+    display: flex;
+    align-items: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+}
+
+.music-dock-container.is-on .music-fader {
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity 0.3s ease 0.18s;
+}
+
+.music-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    outline: none;
+    cursor: pointer;
+    background: linear-gradient(to right, #23242a 0%, #23242a 70%, rgba(35, 36, 42, 0.28) 70%, rgba(35, 36, 42, 0.28) 100%);
+}
+
+.music-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #23242a;
+    border: 2px solid #eafeff;
+    cursor: pointer;
+    transition: transform 0.2s ease;
+}
+
+.music-range::-webkit-slider-thumb:hover {
+    transform: scale(1.15);
+}
+
+.music-range::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #23242a;
+    border: 2px solid #eafeff;
+    cursor: pointer;
+    transition: transform 0.2s ease;
+}
+
+.music-range::-moz-range-thumb:hover {
+    transform: scale(1.15);
+}
+
+.music-range::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: transparent;
+}
+
+/* 窄屏：胶囊收短一点，别顶到屏幕中间的点名框 */
+@media (max-width: 520px) {
+    .music-dock-container.is-on .music-dock {
+        width: 130px;
+    }
+    .music-fader {
+        flex: 0 0 90px;
+        width: 90px;
+    }
+}
+
     </style>
 </head>
 
@@ -3232,6 +3471,20 @@ footer {
 <div class="home-button-container">
     <div class="tooltip-bubble">返回首页</div>
     <a href="/" class="home-button" title="返回首页"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></a>
+</div>
+
+<!-- 背景音乐：默认关闭。开启时若音频未缓存，球内水位线显示下载进度；播放中展开为胶囊（音量滑杆） -->
+<div class="music-dock-container" id="musicDockContainer">
+    <div class="tooltip-bubble">背景音乐</div>
+    <div class="music-dock" id="musicDock">
+        <button class="music-ball" id="musicBall" type="button" aria-pressed="false" aria-label="开启背景音乐">
+            <span class="music-water" id="musicWater"></span>
+            <svg class="music-note" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,3V13.55C11.41,13.21 10.73,13 10,13A3,3 0 0,0 7,16A3,3 0 0,0 10,19A3,3 0 0,0 13,16V7H17V3H12Z"/><line class="music-note-gap" x1="4" y1="4" x2="20" y2="20"/><line class="music-note-slash" x1="4" y1="4" x2="20" y2="20"/></svg>
+        </button>
+        <div class="music-fader">
+            <input type="range" id="musicVolume" class="music-range" min="0" max="100" step="1" value="70" aria-label="背景音乐音量">
+        </div>
+    </div>
 </div>
 
     <!-- 用户头像 -->
@@ -3739,7 +3992,8 @@ window.onload = function() {
 </script>
 
 
-    <script src="./js/script.js?v=202611141330"></script>
+    <script src="./js/script.js?v=202611181205"></script>
+    <script src="./js/music.js?v=202611181245"></script>
 </body>
 
 </html>

@@ -151,7 +151,12 @@ function boot() {
     ovFrom: $('ovFrom'),
     ovTo: $('ovTo'),
   });
-  initLedger({ ledgerList: $('ledgerList') });
+  // 撤回历史记录后服务端回传权威余额：直接落进 state 并重画卡片，
+  // applyTable 发现历史页处于激活态时会顺手重新拉一次流水（含「已撤回」标记）。
+  initLedger({
+    ledgerList: $('ledgerList'),
+    onChanged: (table) => { applyTable(table); renderCards(); },
+  });
 
   // tab 切换
   $('tabOverview').addEventListener('click', () => switchTab('overview'));

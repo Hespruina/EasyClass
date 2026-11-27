@@ -117,10 +117,10 @@
       </div>
       <div class="m-quick" id="quickBtns"></div>
     </div>
-    <div>
+    <div class="m-reason-field">
       <div class="m-field-label">理由（可选）</div>
-      <textarea class="m-reason-input" id="reasonInput" placeholder="如「认真听讲」，可留空"></textarea>
-      <div class="reason-history" id="reasonHistory"></div>
+      <textarea class="m-reason-input" id="reasonInput" placeholder="如「认真听讲」，可留空"
+                autocomplete="off" spellcheck="false"></textarea>
     </div>
     <div class="m-foot">
       <button class="m-btn" id="modalCancel" type="button">取消</button>
@@ -128,6 +128,9 @@
     </div>
   </div>
 </div>
+
+<!-- 历史理由 · 独立悬浮窗（浮在模态框旁边，不遮挡底部按钮） -->
+<div class="reason-history" id="reasonHistory" role="listbox" aria-label="历史理由"></div>
 
 <!-- 批量操作 toast -->
 <div class="batch-toast" id="batchToast">

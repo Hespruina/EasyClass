@@ -197,7 +197,8 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
 }
 .quick-btn:hover { border-color: var(--accent); color: var(--accent); }
 
-/* 理由输入 + 历史 */
+/* 理由输入 + 本地历史（独立悬浮窗，浮在模态框旁边，不遮挡底部按钮） */
+.m-reason-field { position: relative; }
 .m-reason-input {
   width: 100%; min-height: 40px; resize: vertical;
   background: var(--surface); border: 1px solid var(--line);
@@ -206,17 +207,49 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
 }
 .m-reason-input:focus { border-color: var(--accent); }
 .reason-history {
-  display: none; max-height: 150px; overflow-y: auto;
+  display: none; position: fixed; z-index: 120;
+  width: 240px; max-height: 260px; overflow-y: auto;
   border: 1px solid var(--line); border-radius: var(--radius-ctl);
-  margin-top: 6px; background: var(--surface);
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .6);
 }
 .reason-history.show { display: block; }
+.reason-history .reason-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 12px; font-size: 11.5px; color: var(--muted);
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.reason-history .reason-head b { font-weight: 600; color: #9aa1ab; letter-spacing: .3px; }
+/* 视口太窄、左右都放不下侧边窗时退化为贴底浮窗：模态框整体上移并允许滚动 */
+.modal-overlay.has-reason-pop {
+  align-items: flex-start; overflow-y: auto;
+  padding-bottom: var(--reason-pop-h, 45vh);
+}
+.modal-overlay.has-reason-pop .score-modal { margin-top: 12px; }
 .reason-item {
-  padding: 7px 12px; font-size: 13px; color: #c9ced6; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px 7px 12px; font-size: 13px; color: #c9ced6; cursor: pointer;
   border-bottom: 1px solid var(--line);
 }
 .reason-item:last-child { border-bottom: none; }
 .reason-item:hover { background: rgba(69, 243, 255, .08); color: var(--accent); }
+.reason-item .ri-text {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.reason-item .ri-del {
+  flex: none; width: 18px; height: 18px; padding: 0; line-height: 1;
+  border: none; border-radius: 4px; background: transparent;
+  color: var(--muted); font-size: 15px; cursor: pointer;
+  opacity: 0; transition: opacity .12s, color .12s;
+}
+.reason-item:hover .ri-del { opacity: .75; }
+.reason-item .ri-del:hover { opacity: 1; color: var(--danger); }
+.reason-item.empty { cursor: default; }
+.reason-item.empty:hover { background: transparent; color: var(--muted); }
+@media (hover: none) {
+  .reason-item .ri-del { opacity: .55; }
+}
 
 /* 底部按钮 */
 .m-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 2px; }
@@ -435,6 +468,25 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
 .ledger-item .lg-value.pos { color: var(--male); }
 .ledger-item .lg-value.neg { color: var(--danger); }
 .ledger-item .lg-value.off { color: var(--muted); }
+
+/* 撤回（2026-11-17）：时间与按钮竖向叠在右侧，窄屏也不挤坏分数列 */
+.ledger-item .lg-side {
+  flex: 0 0 auto; display: flex; flex-direction: column;
+  align-items: flex-end; gap: 6px;
+}
+.ledger-item .lg-revoke {
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font-size: 12px; line-height: 1; padding: 5px 10px; border-radius: var(--radius-ctl);
+  cursor: pointer; transition: color .15s, border-color .15s;
+}
+.ledger-item .lg-revoke:hover { color: var(--danger); border-color: var(--danger); }
+.ledger-item .lg-revoke:disabled { opacity: .55; cursor: default; color: var(--muted); border-color: var(--line); }
+.ledger-item .lg-tag {
+  font-size: 12px; line-height: 1; padding: 5px 9px;
+  border-radius: var(--radius-ctl); color: var(--muted); border: 1px dashed var(--line);
+}
+.ledger-item.revoked { opacity: .55; }
+.ledger-item.revoked .lg-value { text-decoration: line-through; }
 
 /* ============ Toast（复用 easyseats 语义，独立实现避免额外依赖） ============ */
 #toast {

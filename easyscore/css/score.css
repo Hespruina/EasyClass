@@ -443,10 +443,35 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
   .ov-stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
   .ov-boards { grid-template-columns: minmax(0, 1fr); }
   .ov-range-hint { margin-left: 0; width: 100%; }
+  /* 历史记录：检索条换行铺满，命中提示挪到下一行左对齐 */
+  .ledger-bar { flex-wrap: wrap; padding: 10px 12px 8px; gap: 6px; }
+  .ledger-search { width: 100%; max-width: none; }
+  .ledger-hint { width: 100%; text-align: left; }
+  .ledger-scroll { padding: 2px 12px 14px; }
 }
 
 /* ============ 历史记录页 ============ */
-#ledger-panel { overflow-y: auto; padding: 16px 18px; }
+/* 检索条固定在顶部，只有下面的流水列表滚动（长列表翻查时不会把输入框带走） */
+#ledger-panel { overflow: hidden; padding: 0; }
+.ledger-bar {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 18px 10px;
+}
+.ledger-search { width: 340px; max-width: 48vw; }
+.ledger-search-clear {
+  flex: 0 0 auto; background: transparent; border: none; outline: none;
+  color: var(--muted); font-size: 17px; line-height: 1; padding: 2px 2px;
+  cursor: pointer;
+}
+.ledger-search-clear:hover { color: #fff; }
+.ledger-search-clear[hidden] { display: none; }
+.ledger-hint {
+  flex: 1 1 auto; min-width: 0; text-align: right;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.ledger-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 2px 18px 18px; }
+
 .ledger-item {
   display: flex; align-items: center; gap: 12px;
   background: var(--surface); border: 1px solid var(--line);

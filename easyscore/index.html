@@ -89,7 +89,18 @@
 
   <!-- 历史记录 -->
   <div class="view-panel" id="ledger-panel">
-    <div id="ledgerList"></div>
+    <div class="ledger-bar">
+      <div class="score-search ledger-search">
+        <input type="text" id="ledgerSearch" autocomplete="off" spellcheck="false"
+               placeholder="搜索名字 / 理由 / 分值，支持 n:名字 r:理由 s:分值"
+               title="直接输入关键词搜索姓名或理由；也可用 n: 名字、r: 理由、s: 分值 精确限定，s:+3 只看加分、s:-3 只看扣分；含空格的词用英文引号包起来">
+        <button class="ledger-search-clear" id="ledgerSearchClear" type="button" title="清空搜索" hidden>×</button>
+      </div>
+      <span class="tb-hint ledger-hint" id="ledgerHint"></span>
+    </div>
+    <div class="ledger-scroll" id="ledgerScroll">
+      <div id="ledgerList"></div>
+    </div>
   </div>
 
 </div>

@@ -155,6 +155,9 @@ function boot() {
   // applyTable 发现历史页处于激活态时会顺手重新拉一次流水（含「已撤回」标记）。
   initLedger({
     ledgerList: $('ledgerList'),
+    searchInput: $('ledgerSearch'),
+    searchClear: $('ledgerSearchClear'),
+    ledgerHint: $('ledgerHint'),
     onChanged: (table) => { applyTable(table); renderCards(); },
   });
 

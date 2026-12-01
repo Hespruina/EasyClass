@@ -22,6 +22,28 @@ let dangqianshixian = 0;
 let paichuleibiao = [];
 let availableNamesCache = []; // 可用名单缓存（已排除保护池），点名定时器只从此数组取值
 let protectionPoolSize = 5;
+
+// ===== 洗牌随机源（详见 makeShuffleRng / prefetchCloudSeed） =====
+// 每次点名开始前洗一次牌，洗牌的随机源优先用 EasyCore 下发的 128 位种子。
+// 预取而不是"开点前现取"：现取要等一次网络往返，老师按下开始时就会卡顿。
+// pendingCloudSeed 是已经拿到、尚未消费的种子；consumed 用来避免同一个种子被用两次。
+let pendingCloudSeed = '';
+let pendingCloudSeedAt = 0;
+let cloudSeedInFlight = false;
+let lastCloudSeedSource = 'local';
+// 上一次真正消费掉的种子：新一轮开始时如果新种子还没回来，用它兜底
+// （用户明确要求"没来得及就使用旧的"）。本地熵始终参与混合，复用不会退化。
+let lastUsedCloudSeed = '';
+// 本轮点名使用的种子与耗时 —— 停表后的二次抽取要用它们再算一次新种子
+let activeDrawSeed = '';
+let drawStartedAt = 0;
+let drawElapsedMs = 0;
+const CLOUD_SEED_TIMEOUT_MS = 4000;
+// 种子超过这个时间就不再使用：它是一次一发的随机凭证，放太久既没必要也不干净。
+const CLOUD_SEED_MAX_AGE_MS = 10 * 60 * 1000;
+// 停表后二次抽取的窗口占剩余候选人的比例（2/3）。
+// 例：剩 31 人 → ceil(31×2/3)=21 → 取中奖者前 10 + 自己 + 后 10，共 21 人。
+const FINAL_WINDOW_RATIO = 2 / 3;
 let isNamesLoaded = false;  // 标记是否已从手机端获取名单
 let localStorageEnabled = true; // 本地保存数据开关状态
 let isLoggedIn = false; // 用户登录状态
@@ -897,10 +919,23 @@ function kaishiSuijiDianming() {
     const dianmingkuang = document.querySelector('.dianmingkuang');
     const xingmingxianshi = document.getElementById('xingmingxianshi');
 
-    // 一次性计算可用名单缓存（排除保护池），后续定时器只从缓存取值
+    // ===== 开奖前先洗牌 =====
+    // 抽取的中奖者就是"停止那一刻翻到的名字"，所以顺序必须在开奖**之前**定下来。
+    // 随机源优先用 EasyCore 下发的 128 位种子；新种子由上一轮结束后立即预取，
+    // 万一还没回来就沿用上一颗（takeCloudSeed 负责兜底），绝不会因此卡住点名。
+    const cloudSeed = takeCloudSeed();
+    const shuffleRng = makeShuffleRng(cloudSeed);
+    xingming = fisherYatesShuffle(xingming, shuffleRng);
+
+    // 记下本轮种子与起始时刻：停表后二次抽取要用「种子 + 耗时」再算一次随机数
+    activeDrawSeed = cloudSeed || '';
+    drawStartedAt = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+
+    // 一次性计算可用名单缓存（保护池 + 筛选），后续定时器只从缓存取值
     rebuildAvailableNamesCache();
     if (availableNamesCache.length === 0) {
-        // 先看是不是「筛选条件本身」就把所有人都排除了（这种提示比"没有可点名的名字"有用）
+        // 洗牌不改变集合，这里仍然可能是"被保护池占满"或"筛选条件没人可选"
         const filterPool = xingming.filter(
             name => matchesGenderFilter(name) && matchesGroupFilter(name)
         );
@@ -945,6 +980,14 @@ function kaishiSuijiDianming() {
 
     // 清除之前的定时器
     clearInterval(dingshiqiID);
+
+    // 翻牌起点按随机源重置（此时缓存已经就绪，能取到真正的候选人数）。
+    // 这一步是公平性的关键：dangqianshixian 原本是跨轮次单调累加的全局计数器，
+    // 起点不动的话"第几个开始翻"会继承上一轮的落点，手感稳定时整节课会退化成
+    // 等差数列式的固定几个位置（详见 2026-12-01 的公平性分析）。
+    const cacheSize = availableNamesCache.length;
+    dangqianshixian = Math.floor(shuffleRng() * cacheSize) % cacheSize;
+
     // 每 1 毫秒按顺序显示下一个姓名（只从缓存数组取值，不重复过滤）
     dingshiqiID = setInterval(() => {
         if (availableNamesCache.length > 0) {
@@ -984,11 +1027,24 @@ function tingzhiSuijiDianming() {
 
     // 清除定时器
     clearInterval(dingshiqiID);
-    // 显示最终选中的姓名
-    const zuizhongxuanzhong = xingmingxianshi.textContent;
+
+    // ===== 第一层：停表落点 =====
+    const chuxuanzhong = xingmingxianshi.textContent;
+    // 本次抽选耗时（毫秒），作为第二层随机源的输入之一
+    const stopAt = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+    drawElapsedMs = Math.max(0, stopAt - drawStartedAt);
+
+    // ===== 第二层：在落点附近的窗口里再随机一次 =====
+    // 候选池用本轮正在翻的那份（已排除保护池），"剩余候选人"就是它的长度。
+    // 返回的可能是 chuxuanzhong 本身（候选 ≤1 人或窗口只有自己时），也可能是邻居。
+    const zuizhongxuanzhong = pickFinalInWindow(chuxuanzhong, availableNamesCache);
+
+    // 显示最终结果。停表瞬间屏幕上是第一层落点，这里改成第二层的最终人选，
+    // 视觉上就是"停住之后又跳了一下"——这正是"抽中后也不直接停"要的效果。
     xingmingxianshi.textContent = zuizhongxuanzhong;
 
-    // 更新排除列表
+    // 更新排除列表（**用最终结果**，不是第一层落点：进保护池的必须是真正被点到的人）
     paichuleibiao.push(zuizhongxuanzhong);
     if (paichuleibiao.length > protectionPoolSize) {
         paichuleibiao.shift();
@@ -1000,20 +1056,183 @@ function tingzhiSuijiDianming() {
     // 更新防重复保护池显示
     updateProtectionPoolDisplay();
 
-    // 对姓名列表进行高强度打乱重排
-    xingming = fisherYatesShuffle(xingming);
+    // 洗牌**不在这里做**：它已经挪到 kaishiSuijiDianming 的开头（开奖之前）。
+    // 原来的顺序是"先开奖、再打乱给下一轮用"，效果上等价，但会让"下一次的名单顺序"
+    // 依赖上一轮的中奖结果；改成开奖前洗牌后，每一轮的顺序都与上一轮结果无关。
 
-    // 点名播报：全屏展示随机前缀消息
+    // 每次抽完立即请求一个新种子（后台跑，不阻塞播报和下一轮开始）。
+    // 下一轮开始时若新种子还没回来，takeCloudSeed 会自动沿用上一颗，
+    // 不会因为网络慢而卡住点名。
+    prefetchCloudSeed(true);
+
+    // 点名播报：全屏展示随机前缀消息（同样用最终结果）
     showBroadcastOverlay(zuizhongxuanzhong);
 }
 
-// Fisher-Yates 洗牌算法
-function fisherYatesShuffle(array) {
+// ==================== 洗牌随机源 ====================
+//
+// 为什么需要这一层：抽取的中奖者原本就是"停止那一刻屏幕上显示的名字"，
+// 洗牌是唯一能引入随机性的环节，而 `Math.random()` 是 V8 的 xorshift128+，
+// 同一进程内的输出序列可以由观察者反推。因此优先使用 EasyCore 下发的 128 位种子
+// （`GET api/random/seed`，见 EasyCore 的 services/random_seed_manager.py），
+// 拿不到再退化为纯本地熵 —— 两种情况都不会阻断点名。
+
+// FNV-1a 32 位哈希：把种子字符串折叠成 PRNG 的初始状态
+function fnv1a32(text, seed) {
+    let h = seed >>> 0;
+    for (let i = 0; i < text.length; i++) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+}
+
+// sfc32：128 位状态的快速 PRNG（四次 32 位运算一个周期，比 LCG/Mersenne 更适合
+// 这种"用完即弃"的场景）。返回 [0,1) 均匀分布。
+function sfc32(a, b, c, d) {
+    return function () {
+        a >>>= 0; b >>>= 0; c >>>= 0; d >>>= 0;
+        let t = (a + b) | 0;
+        a = b ^ (b >>> 9);
+        b = (c + (c << 3)) | 0;
+        c = (c << 21) | (c >>> 11);
+        d = (d + 1) | 0;
+        t = (t + d) | 0;
+        c = (c + t) | 0;
+        return (t >>> 0) / 4294967296;
+    };
+}
+
+// 构造一次洗牌用的随机函数。
+// **本地熵始终参与混合**：云端种子只是"加入"随机源而不是替代它，
+// 这样即使种子在传输途中被看到，也无法反推出这次洗牌落到了谁身上。
+function makeShuffleRng(cloudSeed) {
+    const now = Date.now();
+    const local = [
+        (now ^ (now / 1000)) >>> 0,
+        (performance.now() * 1000) >>> 0,
+        (Math.random() * 0x100000000) >>> 0,
+        (Math.random() * 0x100000000) >>> 0,
+    ];
+    const seedText = String(cloudSeed || '');
+    const a = (fnv1a32(seedText, 0x811c9dc5) ^ local[0]) >>> 0;
+    const b = (fnv1a32(seedText, 0x9e3779b9) ^ local[1]) >>> 0;
+    const c = (fnv1a32(seedText, 0x85ebca6b) ^ local[2]) >>> 0;
+    const d = (fnv1a32(seedText, 0xc2b2ae35) ^ local[3]) >>> 0;
+    const rnd = sfc32(a, b, c, d);
+    // 预热若干次，避免首个输出与初始状态强相关
+    for (let i = 0; i < 8; i++) { rnd(); }
+    return rnd;
+}
+
+// 云端种子接口地址（手机端与 PC 端共用同一个 getApiBasePath）
+function apiRandomSeedUrl() {
+    return `${getApiBasePath()}api/random/seed`;
+}
+
+// 预取一个云端种子到本地。**失败一律静默降级**：点名是课堂现场操作，
+// 不能因为一次网络抖动就卡住或弹窗。
+//
+// `force=true` 用于"每次抽完立即要一个新种子"：即使手上还有一个没用的，
+// 也照样发一次请求，拿到就替换。请求在后台跑，不阻塞任何交互。
+async function prefetchCloudSeed(force) {
+    if (cloudSeedInFlight) return;
+    if (!force && pendingCloudSeed && (Date.now() - pendingCloudSeedAt) < CLOUD_SEED_MAX_AGE_MS) return;
+
+    cloudSeedInFlight = true;
+    const controller = (typeof AbortController === 'function') ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), CLOUD_SEED_TIMEOUT_MS) : null;
+
+    try {
+        const res = await fetch(apiRandomSeedUrl(), {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Accept': 'application/json' },
+            signal: controller ? controller.signal : undefined,
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const seed = (data && typeof data.seed === 'string') ? data.seed : '';
+        if (!seed || seed.length < 16) throw new Error('种子格式异常');
+        pendingCloudSeed = seed;
+        pendingCloudSeedAt = Date.now();
+        lastCloudSeedSource = (data && data.source) ? String(data.source) : 'cloud';
+        console.log(`云端随机种子已就绪（${seed.length} 位，来源 ${lastCloudSeedSource}）`);
+    } catch (err) {
+        lastCloudSeedSource = 'local';
+        console.warn('获取云端随机种子失败，本次洗牌仅使用本地随机源：',
+            err && err.message ? err.message : err);
+    } finally {
+        if (timer) clearTimeout(timer);
+        cloudSeedInFlight = false;
+    }
+}
+
+// 取走待用的云端种子（一次一发）。
+//
+// 拿不到新种子时不返回空串，而是**沿用上一次用掉的种子** —— 按用户要求，
+// "没来得及就使用旧的"。复用同一个种子不会让结果可预测：洗牌随机源里
+// 本地熵（时间、performance.now、Math.random）始终参与混合，种子只是其中一路。
+// **这里不预取**：新种子统一由 tingzhiSuijiDianming 在"每次抽完"时请求，
+// 一轮只发一次请求，不会重复。
+function takeCloudSeed() {
+    let seed = pendingCloudSeed;
+    if (seed) {
+        pendingCloudSeed = '';
+        pendingCloudSeedAt = 0;
+    } else {
+        seed = lastUsedCloudSeed;
+    }
+    if (seed) lastUsedCloudSeed = seed;
+    return seed || '';
+}
+
+// Fisher-Yates 洗牌算法（原地洗牌并返回同一数组）
+// rng 省略时退回 Math.random，保证所有既有调用点行为不变。
+function fisherYatesShuffle(array, rng) {
+    const random = (typeof rng === 'function') ? rng : Math.random;
     for (let i = array.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(random() * (i + 1));
         [array[i], array[j]] = [array[j], array[i]];
     }
     return array;
+}
+
+// 停表之后的第二次抽取：在"第一层落点"附近的一个窗口里随机再挑一次。
+//
+// 为什么还要这一层：停表抽取的本质是"谁赶上那一帧就是谁"，即便开了随机起点，
+// 命中位置仍与老师的反应快慢强相关（手快的人总落在名单前半段、手慢的总落在后半段）。
+// 第二层把"落在哪一段"和"这一段里具体是谁"彻底拆开：段由停表决定，
+// 具体是谁由「种子 + 本轮耗时」重新算出的随机数决定，手速不再能指向某个人。
+//
+// 窗口大小按剩余候选人数的 2/3 取并凑成奇数，例如剩 31 人 → 21 人
+// （中奖者前 10 + 自己 + 后 10）。
+function pickFinalInWindow(initialName, pool) {
+    const list = Array.isArray(pool) ? pool : [];
+    const n = list.length;
+    if (n <= 1) return initialName;
+
+    const startIndex = list.indexOf(initialName);
+    if (startIndex < 0) return initialName; // 缓存刚好变过，退回第一层结果
+
+    const target = Math.ceil(n * FINAL_WINDOW_RATIO);
+    let half = Math.max(0, Math.floor((target - 1) / 2));
+    // 至少取到左右各一个邻居：小班（剩余 2~4 人）时上面的公式会算出 0，
+    // 那样第二层等于没做，结果仍然完全由停表决定。
+    if (half < 1 && n > 1) half = 1;
+    const width = Math.min(n, half * 2 + 1);
+
+    // 新种子 = 本轮云端种子 + 本次抽选耗时(ms) + 第一层落点名字。
+    // 耗时是这里最关键的一路输入：它把"这一枪到底按了多久"这个连续量
+    // 带进了随机源，而不再是直接决定结果。
+    const mixedSeed = `${activeDrawSeed}|${Math.round(drawElapsedMs)}|${initialName}`;
+    const rng = makeShuffleRng(mixedSeed);
+    const offset = Math.floor(rng() * width) % width;
+
+    // 从 startIndex-half 开始循环取 width 个，落在 [0,width) 内即最终选择
+    const finalIndex = (((startIndex - half + offset) % n) + n) % n;
+    return list[finalIndex];
 }
 
 // 遥控码刷新动画函数
@@ -2646,6 +2865,10 @@ window.addEventListener('load', async () => {
         updateCloudButtonState();
         updateGroupFilterUI();
     }
+
+    // 预先取一个云端随机种子：点名开始前再取会多等一次网络往返。
+    // 拿不到不影响任何功能 —— 洗牌会自动退化为本地随机源。
+    prefetchCloudSeed();
 });
 
 // 初始化名单输入弹窗事件
@@ -4045,14 +4268,57 @@ async function syncEditedNamesToCloud() {
     }
 }
 
-// 打开编辑名单弹窗
-function openEditNamesModal() {
-    // 初始化时将当前名单加载到卡片容器
+// 按给定顺序把名字渲染成编辑卡片（清空后重建）
+function renderEditNameCards(names) {
     editNamesCardsContainer.innerHTML = '';
-    xingming.forEach((name, index) => {
+    (names || []).forEach((name, index) => {
         const card = createEditNameCard(name, index, nameGenders[name]);
         editNamesCardsContainer.appendChild(card);
     });
+}
+
+// 按拼音给名字排序，用于编辑面板展示。
+//
+// 为什么必须单独排一遍：内存里的 xingming 每一轮点名都会被洗牌打乱（见
+// kaishiSuijiDianming），直接把它的顺序铺到编辑面板上，老师看到的是一份
+// 毫无规律的名字列表 —— 找一个学生得从头翻到尾。
+//
+// 排序以后端 `/api/pinyin` 为准（与云名单、座位表用的是同一套 pypinyin 结果），
+// 拿不到就退回 `Intl.Collator('zh-Hans-CN')`（主流浏览器里就是按拼音排）。
+async function sortNamesByPinyin(names) {
+    const list = Array.isArray(names) ? names.slice() : [];
+    if (list.length < 2) return list;
+
+    try {
+        const res = await fetch(`${getApiBasePath()}api/pinyin`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ names: list }),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const raw = (data && Array.isArray(data.sortedNames)) ? data.sortedNames : null;
+        if (!raw || raw.length !== list.length) throw new Error('返回结果不完整');
+        // 后端返回的是 [{name, firstLetter, initials}]，这里只取 name；
+        // 同时兼容"直接返回字符串数组"的旧形状，避免接口微调就整段失效。
+        const sorted = raw.map(item => (item && typeof item === 'object') ? item.name : item);
+        if (sorted.some(n => typeof n !== 'string' || !n)) throw new Error('返回结果含非法项');
+        return sorted;
+    } catch (err) {
+        console.warn('拼音排序失败，改用本地排序：', err && err.message ? err.message : err);
+        try {
+            return list.slice().sort(new Intl.Collator('zh-Hans-CN').compare);
+        } catch (_) {
+            return list;
+        }
+    }
+}
+
+// 打开编辑名单弹窗
+async function openEditNamesModal() {
+    // 先用当前内存顺序铺一版，避免等网络的那几百毫秒里面板是空的
+    renderEditNameCards(xingming);
 
     // 重置多选模式
     batchSelectMode = false;
@@ -4062,6 +4328,22 @@ function openEditNamesModal() {
     editNamesModal.style.display = 'flex';
     editNamesModal.offsetHeight;
     editNamesModal.classList.add('show');
+
+    // 再把卡片重排成拼音序
+    const before = getCurrentEditNames();
+    const sorted = await sortNamesByPinyin(before);
+
+    // 排序是异步的，回来时用户可能已经开始编辑了。只有"面板内容与发出请求时
+    // 完全一致"才敢覆盖，否则会把用户刚敲进去的东西冲掉。
+    const now = getCurrentEditNames();
+    const untouched = now.length === before.length && now.every((n, i) => n === before[i]);
+    if (!untouched) return;
+    if (sorted.length !== before.length) return;
+    if (sorted.every((n, i) => n === before[i])) return; // 本来就是拼音序，不必重绘
+
+    renderEditNameCards(sorted);
+    selectedCards.clear();
+    updateBatchModeUI();
 }
 
 // 关闭编辑名单弹窗

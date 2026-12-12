@@ -4,15 +4,63 @@ import { cmpName, pinyinLetterOf, nameInitials, PINYIN_LETTERS } from './pinyin.
 import { openModal } from './modal.js';
 import { toast } from './ui.js';
 
-let cardsContainer, alphaIndex, searchInput, operateBody;
+let cardsContainer, alphaIndex, searchInput, operateBody, sortSwitch;
+
+// 与 state.js 里的 SORT_KEY 保持一致（那边负责首屏读取，这边负责写回）
+const SORT_KEY = 'easyscore.sortMode';
+
+// 用户选过的排序方式。和 state.sortMode 分开记：数据还没到位（分组没拉到）
+// 时 state.sortMode 会临时落回 'name'，但偏好要留着，绑定到位后能自动回到「按小组」。
+let preferredMode = state.sortMode;
 
 export function initCards(refs) {
   cardsContainer = refs.cardsContainer;
   alphaIndex = refs.alphaIndex;
   searchInput = refs.searchInput;
   operateBody = refs.operateBody;
+  sortSwitch = refs.sortSwitch || null;
   buildAlphaIndex();
+  if (sortSwitch) {
+    sortSwitch.addEventListener('click', (e) => {
+      const btn = e.target.closest('.sort-btn');
+      if (!btn || btn.disabled) return;
+      setSortMode(btn.dataset.mode);
+    });
+  }
   searchInput.addEventListener('input', () => { applyFilter(); updateAlphaIndex(); });
+  syncSortUI();
+}
+
+/* 排序方式切换：没有分组数据时「按小组」按钮禁用，点也切不过去
+   （绑小组包之前切过去只会看到一个和名字模式一模一样的列表）。 */
+export function setSortMode(mode) {
+  const next = mode === 'group' && state.groups.length ? 'group' : 'name';
+  if (preferredMode === next) { syncSortUI(); return; }
+  preferredMode = next;
+  try { localStorage.setItem(SORT_KEY, next); } catch (e) { /* 隐私模式忽略 */ }
+  syncSortUI();
+  renderCards();
+}
+
+/* 让切换按钮 / 字母索引条与 state 保持一致。
+   state.sortMode 由「偏好 + 当前有没有分组数据」共同决定：
+   分组没了（解绑、拉取失败）就落回名字排序，但偏好不改写 ——
+   重新绑定上之后，上次选的「按小组」自然回来。 */
+export function syncSortUI() {
+  state.sortMode = (preferredMode === 'group' && state.groups.length) ? 'group' : 'name';
+  const bound = state.groups.length > 0;
+  if (sortSwitch) {
+    [...sortSwitch.querySelectorAll('.sort-btn')].forEach(btn => {
+      const isGroup = btn.dataset.mode === 'group';
+      btn.classList.toggle('active', btn.dataset.mode === state.sortMode);
+      btn.disabled = isGroup && !bound;
+      btn.title = isGroup
+        ? (bound ? '按小组包分组展示学生' : '请先在 EasyCore 控制台为这张积分表绑定小组包')
+        : '按姓名拼音展示学生';
+    });
+  }
+  if (alphaIndex) alphaIndex.style.display = state.sortMode === 'group' ? 'none' : '';
+  document.body.classList.toggle('sort-by-group', state.sortMode === 'group');
 }
 
 function genderClass(g) {
@@ -83,6 +131,13 @@ function toggleSelect(b, card) {
 
 export function renderCards() {
   cardsContainer.innerHTML = '';
+  if (state.sortMode === 'group' && state.groups.length) renderGrouped();
+  else renderAlphabetical();
+  applyFilter();
+}
+
+/* 默认视图：按拼音首字母分桶（A/B/C…），桶内按拼音姓名排 */
+function renderAlphabetical() {
   const sorted = [...state.balances].sort((a, b) => cmpName(a.name, b.name));
   let lastLetter = null;
   sorted.forEach(b => {
@@ -97,7 +152,49 @@ export function renderCards() {
     }
     cardsContainer.appendChild(createCard(b));
   });
-  applyFilter();
+}
+
+/* 按小组视图：分组顺序 = 小组包里小组的顺序，组内仍按拼音姓名排；
+   不在任何小组里的学生收到末尾的「未分组」，避免有人凭空消失。 */
+function renderGrouped() {
+  const sorted = [...state.balances].sort((a, b) => cmpName(a.name, b.name));
+  const groupOf = new Map();
+  state.groups.forEach((g, i) => {
+    (g.members || []).forEach(n => { if (!groupOf.has(n)) groupOf.set(n, i); });
+  });
+  const buckets = state.groups.map(() => []);
+  const rest = [];
+  sorted.forEach(b => {
+    const gi = groupOf.has(b.name) ? groupOf.get(b.name) : -1;
+    if (gi >= 0) buckets[gi].push(b);
+    else rest.push(b);
+  });
+  state.groups.forEach((g, i) => {
+    if (!buckets[i].length) return;
+    cardsContainer.appendChild(createGroupHead(g.name || '未命名小组', buckets[i].length));
+    buckets[i].forEach(b => cardsContainer.appendChild(createCard(b)));
+  });
+  if (rest.length) {
+    cardsContainer.appendChild(createGroupHead('未分组', rest.length));
+    rest.forEach(b => cardsContainer.appendChild(createCard(b)));
+  }
+}
+
+function createGroupHead(text, count) {
+  const head = document.createElement('div');
+  head.className = 'name-group-head group-head';
+  const name = document.createElement('span');
+  name.className = 'gh-name';
+  name.textContent = text;
+  const line = document.createElement('span');
+  line.className = 'gh-line';
+  const countEl = document.createElement('span');
+  countEl.className = 'gh-count';
+  countEl.textContent = count + ' 人';
+  head.appendChild(name);
+  head.appendChild(line);
+  head.appendChild(countEl);
+  return head;
 }
 
 function applyFilter() {
@@ -140,6 +237,7 @@ function buildAlphaIndex() {
 }
 
 function updateAlphaIndex() {
+  if (state.sortMode === 'group') return;   // 分组视图下字母条整体隐藏
   const present = new Set();
   cardsContainer.querySelectorAll('.student-card').forEach(c => {
     if (c.style.display === 'none') return;

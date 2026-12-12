@@ -127,6 +127,33 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
 }
 .score-search input::placeholder { color: var(--gray); }
 
+/* ============ 排序方式切换（按名字 / 按小组） ============ */
+.sort-switch {
+  display: inline-flex; align-items: center; gap: 2px;
+  height: 34px; padding: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+}
+.sort-btn {
+  height: 28px; padding: 0 12px;
+  background: transparent; border: none; border-radius: 3px;
+  color: var(--muted); font: inherit; font-size: 12.5px;
+  cursor: pointer; white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+.sort-btn:hover:not(:disabled) { color: var(--accent); }
+.sort-btn.active { background: rgba(69, 243, 255, .14); color: var(--accent); font-weight: 600; }
+.sort-btn:disabled { color: #3a3b42; cursor: not-allowed; }
+
+/* 按小组视图的分组标题：组名 + 人数，中间补一条分隔线（替代字母标题的 ::after） */
+.name-group-head.group-head { letter-spacing: 0; font-size: .82rem; }
+.name-group-head.group-head::after { content: none; }
+.group-head .gh-line { flex: 1; height: 1px; background: var(--line); }
+.group-head .gh-count {
+  color: var(--muted); font-weight: 500; font-size: .74rem; letter-spacing: .04em;
+}
+
 /* ============ 操作模态框 ============ */
 .modal-overlay {
   position: fixed; inset: 0; z-index: 100;
@@ -338,6 +365,35 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
   transition: border-color .16s;
 }
 .ov-filter input[type="date"]:focus { border-color: var(--accent); }
+
+/* 「包括已归档数据」开关：统计口径切换，视觉权重与日期框一致，不抢主色 */
+.ov-archived {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 30px; padding: 0 11px 0 9px;
+  border: 1px solid var(--line); border-radius: var(--radius-ctl);
+  color: #c9ced6; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+  transition: color .16s, border-color .16s;
+}
+.ov-archived:hover { color: var(--accent); border-color: var(--accent); }
+.ov-archived input {
+  position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none;
+}
+.ova-track {
+  position: relative; flex: 0 0 auto;
+  width: 28px; height: 16px; border-radius: 8px;
+  background: var(--gray); transition: background .16s;
+}
+.ova-knob {
+  position: absolute; top: 2px; left: 2px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #e6e7eb; transition: transform .16s, background .16s;
+}
+.ov-archived input:checked + .ova-track { background: var(--accent); }
+.ov-archived input:checked + .ova-track .ova-knob { transform: translateX(12px); background: var(--panel); }
+.ov-archived input:checked ~ .ova-text { color: var(--accent); font-weight: 600; }
+.ov-archived input:focus-visible + .ova-track { box-shadow: 0 0 0 2px rgba(69, 243, 255, .35); }
+
 .ov-range-hint {
   margin-left: auto; color: var(--muted); font-size: 12.5px;
   white-space: nowrap; font-variant-numeric: tabular-nums;

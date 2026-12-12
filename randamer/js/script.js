@@ -10,14 +10,18 @@ let drawGenderFilter = 'all';          // 抽选性别筛选：'all'（不限制
 // 'cloud'：名单来自云名单，且会在每次启动时按上次选中的云名单重新拉取。
 let listSourceMode = 'local';
 let currentCloudList = null;   // 当前云名单 { list_id, name }
-// 当前分组依据 { chart_id, name, groups: [{ id, name, color, members: [姓名] }] }
-let currentSeatChart = null;
-let pendingSeatChartId = null; // 从本地存储恢复、待联网补全详情的座位表 id
+// 当前分组依据（小组包）：
+// { kind: 'manual' | 'auto', package_id, seat_chart_id, list_id, name,
+//   groups: [{ id, name, members: [姓名] }] }
+// manual = 控制台里手工维护的小组包；auto = 由座位表实时派生的只读包。
+let currentGroupPackage = null;
+// 从本地存储恢复、待联网补全详情的包标识 { kind, package_id, seat_chart_id, name }
+let pendingGroupPackage = null;
 // 按组抽选：enabled=false 或 groupIds 为空 = 不挑小组（等同不过滤）
 let drawGroupFilter = { enabled: false, groupIds: [] };
 let groupMemberCache = null;   // 已选小组成员集合的缓存，选组/换名单时置空
-let cloudListsCache = [];      // 云名单面板最近一次拉到的名单（含 seat_chart_count）
-let cloudSeatChartsCache = []; // 第二步拉到的座位表（含解析后的小组成员）
+let cloudListsCache = [];      // 云名单面板最近一次拉到的名单
+let cloudGroupPackagesCache = []; // 第二步拉到的小组包（手动包 + 座位表派生的自动包）
 let dangqianshixian = 0;
 let paichuleibiao = [];
 let availableNamesCache = []; // 可用名单缓存（已排除保护池），点名定时器只从此数组取值
@@ -324,7 +328,7 @@ function saveToLocalStorage() {
         // 云名单状态同样不保留：关掉本地保存就没法记住"上次用的是哪份云名单"
         localStorage.removeItem('listSourceMode');
         localStorage.removeItem('currentCloudList');
-        localStorage.removeItem('currentSeatChart');
+        localStorage.removeItem('currentGroupPackage');
         localStorage.removeItem('drawGroupFilter');
         return;
     }
@@ -335,12 +339,14 @@ function saveToLocalStorage() {
     localStorage.setItem('drawGenderFilter', drawGenderFilter);
     localStorage.setItem('protectionPoolSize', protectionPoolSize.toString());
     localStorage.setItem('isNamesLoaded', isNamesLoaded.toString());
-    // 云名单状态：模式 + 上次选中的云名单 + 分组依据 + 按组抽选
+    // 云名单状态：模式 + 上次选中的云名单 + 分组依据（小组包）+ 按组抽选
     localStorage.setItem('listSourceMode', listSourceMode);
     localStorage.setItem('currentCloudList', currentCloudList ? JSON.stringify(currentCloudList) : '');
-    localStorage.setItem('currentSeatChart', currentSeatChart ? JSON.stringify({
-        chart_id: currentSeatChart.chart_id,
-        name: currentSeatChart.name || '',
+    localStorage.setItem('currentGroupPackage', currentGroupPackage ? JSON.stringify({
+        kind: currentGroupPackage.kind,
+        package_id: currentGroupPackage.package_id,
+        seat_chart_id: currentGroupPackage.seat_chart_id,
+        name: currentGroupPackage.name || '',
     }) : '');
     localStorage.setItem('drawGroupFilter', JSON.stringify({
         enabled: !!drawGroupFilter.enabled,
@@ -415,7 +421,7 @@ function loadFromLocalStorage() {
 }
 
 // 从本地存储恢复「名单来源」状态：模式 + 上次选中的云名单 + 分组依据 + 按组抽选
-// 只恢复标识信息，分组明细要等联网后由 syncCurrentSeatChart() 补全
+// 只恢复标识信息，分组明细要等联网后由 syncCurrentGroupPackage() 补全
 function restoreListSourceStateFromLocal() {
     listSourceMode = (localStorage.getItem('listSourceMode') === 'cloud') ? 'cloud' : 'local';
 
@@ -436,18 +442,35 @@ function restoreListSourceStateFromLocal() {
         listSourceMode = 'local';
     }
 
-    currentSeatChart = null;
-    pendingSeatChartId = null;
+    currentGroupPackage = null;
+    pendingGroupPackage = null;
+    // 旧版本把「座位表」当分组依据保存过，键名不同且语义已变，直接丢弃
+    localStorage.removeItem('currentSeatChart');
     if (listSourceMode === 'cloud') {
-        const savedChart = localStorage.getItem('currentSeatChart');
-        if (savedChart) {
+        const savedPackage = localStorage.getItem('currentGroupPackage');
+        if (savedPackage) {
             try {
-                const parsed = JSON.parse(savedChart);
-                if (parsed && parsed.chart_id) {
-                    pendingSeatChartId = parsed.chart_id;
-                    currentSeatChart = {
-                        chart_id: parsed.chart_id,
+                const parsed = JSON.parse(savedPackage);
+                const toPos = v => {
+                    const n = Number(v);
+                    return (Number.isFinite(n) && n > 0) ? n : null;
+                };
+                const kind = parsed && (parsed.kind === 'manual' || parsed.kind === 'auto') ? parsed.kind : '';
+                const packageId = parsed ? toPos(parsed.package_id) : null;
+                const chartId = parsed ? toPos(parsed.seat_chart_id) : null;
+                if ((kind === 'manual' && packageId) || (kind === 'auto' && chartId)) {
+                    pendingGroupPackage = {
+                        kind: kind,
+                        package_id: kind === 'manual' ? packageId : null,
+                        seat_chart_id: kind === 'auto' ? chartId : null,
                         name: String(parsed.name || ''),
+                    };
+                    currentGroupPackage = {
+                        kind: pendingGroupPackage.kind,
+                        package_id: pendingGroupPackage.package_id,
+                        seat_chart_id: pendingGroupPackage.seat_chart_id,
+                        list_id: null,
+                        name: pendingGroupPackage.name,
                         groups: [],
                     };
                 }
@@ -832,7 +855,7 @@ function countNamesMatchingGenderFilter() {
     return xingming.filter(name => matchesGenderFilter(name)).length;
 }
 
-// ===== 按组抽选（依赖云名单 + 座位表分组，两个筛选是「与」关系） =====
+// ===== 按组抽选（依赖云名单 + 小组包，两个筛选是「与」关系） =====
 
 // 按组抽选是否真的在生效（未选组 / 空选 = 不挑小组）
 // 注意：分组明细还没拉回来（groups 为空）时一律视为未生效，
@@ -840,7 +863,7 @@ function countNamesMatchingGenderFilter() {
 function isGroupFilterActive() {
     return !!drawGroupFilter.enabled
         && drawGroupFilter.groupIds.length > 0
-        && !!(currentSeatChart && (currentSeatChart.groups || []).length > 0);
+        && !!(currentGroupPackage && (currentGroupPackage.groups || []).length > 0);
 }
 
 // 已选小组的成员集合（结果缓存，选组/换名单/重新拉取时置空）
@@ -848,7 +871,7 @@ function getSelectedGroupMembers() {
     if (groupMemberCache) return groupMemberCache;
     const set = new Set();
     if (isGroupFilterActive()) {
-        const groups = (currentSeatChart && currentSeatChart.groups) || [];
+        const groups = (currentGroupPackage && currentGroupPackage.groups) || [];
         groups.forEach(g => {
             if (drawGroupFilter.groupIds.indexOf(g.id) !== -1) {
                 (g.members || []).forEach(n => set.add(n));
@@ -1918,11 +1941,11 @@ function handleNamesFromEasyCore(names, genders) {
 // 切回「本地来源」：手机上传、一次性 token 导入、本地编辑都等于不再是云名单，
 // 顺手清掉云名单与分组依据 —— 否则下次启动云端名单会把刚改的内容盖回去。
 function applyLocalListMode() {
-    const changed = listSourceMode !== 'local' || !!currentCloudList || !!currentSeatChart;
+    const changed = listSourceMode !== 'local' || !!currentCloudList || !!currentGroupPackage;
     listSourceMode = 'local';
     currentCloudList = null;
-    currentSeatChart = null;
-    pendingSeatChartId = null;
+    currentGroupPackage = null;
+    pendingGroupPackage = null;
     drawGroupFilter = { enabled: false, groupIds: [] };
     groupMemberCache = null;
     updateCloudButtonState();
@@ -1934,8 +1957,8 @@ function applyLocalListMode() {
 function applyCloudListMode(listId, listName) {
     listSourceMode = 'cloud';
     currentCloudList = { list_id: listId, name: listName || '' };
-    currentSeatChart = null;
-    pendingSeatChartId = null;
+    currentGroupPackage = null;
+    pendingGroupPackage = null;
     drawGroupFilter = { enabled: false, groupIds: [] };
     groupMemberCache = null;
 }
@@ -1945,8 +1968,8 @@ function snapshotListSourceState() {
     return {
         mode: listSourceMode,
         list: currentCloudList,
-        chart: currentSeatChart,
-        pendingChartId: pendingSeatChartId,
+        groupPackage: currentGroupPackage,
+        pendingGroupPackage: pendingGroupPackage,
         groupFilter: drawGroupFilter,
     };
 }
@@ -1955,8 +1978,8 @@ function restoreListSourceSnapshot(snap) {
     if (!snap) return;
     listSourceMode = snap.mode;
     currentCloudList = snap.list;
-    currentSeatChart = snap.chart;
-    pendingSeatChartId = snap.pendingChartId;
+    currentGroupPackage = snap.groupPackage;
+    pendingGroupPackage = snap.pendingGroupPackage;
     drawGroupFilter = snap.groupFilter;
     groupMemberCache = null;
     updateCloudButtonState();
@@ -1974,19 +1997,19 @@ function updateCloudButtonState() {
     btn.classList.toggle('active', active);
     if (!tip) return;
     if (active) {
-        tip.textContent = currentSeatChart
-            ? '云名单：' + currentCloudList.name + '（分组依据：' + (currentSeatChart.name || '未知') + '）'
+        tip.textContent = currentGroupPackage
+            ? '云名单：' + currentCloudList.name + '（分组依据：' + (currentGroupPackage.name || '未知') + '）'
             : '云名单：' + currentCloudList.name;
     } else {
         tip.textContent = '选择云名单';
     }
 }
 
-// 「按组抽选」这一行是否该出现：云名单模式 + 已选座位表 + 该座位表有分组
+// 「按组抽选」这一行是否该出现：云名单模式 + 已选小组包 + 该小组包里有分组
 function isGroupFilterVisible() {
     return listSourceMode === 'cloud'
-        && !!currentSeatChart
-        && !!(currentSeatChart.groups || []).length;
+        && !!currentGroupPackage
+        && !!(currentGroupPackage.groups || []).length;
 }
 
 // 刷新抽选条件面板里的「按组抽选」区块
@@ -2002,7 +2025,7 @@ function updateGroupFilterUI() {
 
     const chipList = document.getElementById('groupChipList');
     const cancelBtn = document.getElementById('groupCancelBtn');
-    const groups = (currentSeatChart && currentSeatChart.groups) || [];
+    const groups = (currentGroupPackage && currentGroupPackage.groups) || [];
     const picked = groups.filter(g => drawGroupFilter.groupIds.indexOf(g.id) !== -1);
 
     // picked 为空说明选择里都是已失效的组 id，同样按「不挑小组」显示
@@ -2040,46 +2063,26 @@ function cancelGroupSelection() {
     updateGroupFilterUI();
 }
 
-// 把座位表详情折成「小组 + 成员」：成员 = 排座结果里落在该组座位上的姓名（按座位 id 升序）
-function resolveChartGroups(chart) {
-    const layout = (chart && chart.layout) || {};
-    const groups = Array.isArray(layout.groups) ? layout.groups : [];
-    if (!groups.length) return [];
-
-    // 座位 -> 所属小组
-    const seatGroup = new Map();
-    (Array.isArray(layout.seats) ? layout.seats : []).forEach(s => {
-        if (s && s.group !== null && s.group !== undefined) {
-            seatGroup.set(String(s.id), Number(s.group));
-        }
+// 把手动包 / 自动包的详情折成统一的「小组 + 成员」结构。
+// 两类包的成员都已由服务端算好（自动包按座位表实时派生），前端只做字段归一：
+// 手动包的组 id 在 group_id，自动包的组 id 在 source_group_id。
+function packageGroupsFromDetail(detail) {
+    const rawGroups = (detail && Array.isArray(detail.groups)) ? detail.groups : [];
+    return rawGroups.map((g, index) => {
+        const rawId = (g.group_id !== null && g.group_id !== undefined)
+            ? g.group_id
+            : g.source_group_id;
+        let id = Number(rawId);
+        // 座位表里的组 id 理论上都是数字；真遇到非法值就用负索引兜底，别把整组丢掉
+        if (!Number.isFinite(id)) id = -(index + 1);
+        return {
+            id: id,
+            name: g.name || '',
+            members: (Array.isArray(g.members) ? g.members : [])
+                .map(m => String((m && m.name) || '').trim())
+                .filter(Boolean),
+        };
     });
-
-    const arrangement = (chart && chart.arrangement) || {};
-    const assigned = (arrangement.seats && typeof arrangement.seats === 'object') ? arrangement.seats : {};
-
-    const byGroup = new Map();
-    groups.forEach(g => byGroup.set(Number(g.id), []));
-
-    Object.keys(assigned)
-        .map(k => Number(k))
-        .filter(k => Number.isFinite(k))
-        .sort((a, b) => a - b)
-        .forEach(sid => {
-            const gid = seatGroup.get(String(sid));
-            if (gid === undefined || !byGroup.has(gid)) return;
-            const name = String(assigned[String(sid)] || '').trim();
-            if (!name) return;
-            const list = byGroup.get(gid);
-            // 同一个人只算一次（同名重复出现时避免把小组人数虚增）
-            if (list.indexOf(name) === -1) list.push(name);
-        });
-
-    return groups.map(g => ({
-        id: Number(g.id),
-        name: g.name,
-        color: g.color,
-        members: byGroup.get(Number(g.id)) || [],
-    }));
 }
 
 // 从云名单导入名单
@@ -2107,36 +2110,40 @@ function showCloudListModal() {
 
 // 面板切到「第一步：选云名单」
 function showCloudListStep1() {
-    cloudSeatChartsCache = [];
+    cloudGroupPackagesCache = [];
     const title = document.getElementById('cloudListModalTitle');
     const body = document.getElementById('cloudListBody');
-    const seatBody = document.getElementById('seatChartBody');
-    const footer = document.getElementById('seatChartFooter');
+    const packageBody = document.getElementById('groupPackageBody');
+    const footer = document.getElementById('groupPackageFooter');
     if (title) title.textContent = '选择云名单';
     if (body) body.classList.remove('hidden');
-    if (seatBody) seatBody.classList.add('hidden');
+    if (packageBody) packageBody.classList.add('hidden');
     if (footer) footer.classList.add('hidden');
 }
 
-// 面板切到「第二步：选分组依据（座位表）」
-function showSeatChartStep() {
+// 面板切到「第二步：选分组依据（小组包）」
+function showGroupPackageStep() {
     const title = document.getElementById('cloudListModalTitle');
     const body = document.getElementById('cloudListBody');
-    const seatBody = document.getElementById('seatChartBody');
-    const footer = document.getElementById('seatChartFooter');
-    if (title) title.textContent = '选择分组依据';
+    const packageBody = document.getElementById('groupPackageBody');
+    const footer = document.getElementById('groupPackageFooter');
+    if (title) title.textContent = '选择小组包';
     if (body) body.classList.add('hidden');
-    if (seatBody) seatBody.classList.remove('hidden');
+    if (packageBody) packageBody.classList.remove('hidden');
     if (footer) footer.classList.remove('hidden');
 }
 
 // 隐藏云名单选择面板
 function hideCloudListModal() {
     const modal = document.getElementById('cloudListModal');
-    const cloudListContent = modal.querySelector('.cloud-list-content');
-    
     if (!modal) return;
-    
+
+    // 收起面板时重新评估「按组抽选」区块：换名单会清空分组依据，不能留着旧标签
+    updateGroupFilterUI();
+
+    const cloudListContent = modal.querySelector('.cloud-list-content');
+    if (!cloudListContent) return;
+
     cloudListContent.style.animation = 'slideOut 0.3s ease-out forwards';
     modal.classList.add('hiding');
     modal.classList.remove('show');
@@ -2179,7 +2186,33 @@ async function fetchCloudLists() {
     }
 }
 
-// 获取并渲染云名单列表
+// 获取当前账号可见的小组包（手动包 + 座位表派生的自动包）
+async function fetchGroupPackages() {
+    try {
+        const response = await fetch(`${getApiBasePath()}api/group-packages`, {
+            method: 'GET',
+            credentials: 'include'
+        });
+
+        if (!response.ok) {
+            throw new Error('获取小组包失败');
+        }
+
+        const data = await response.json();
+        return { success: true, packages: data.packages || [] };
+    } catch (error) {
+        console.error('获取小组包失败:', error);
+        return { success: false, packages: [], error: error.message };
+    }
+}
+
+// 某份云名单下的小组包（接口已按权限过滤，这里只按 list_id 归类）
+function groupPackagesForList(listId) {
+    return (cloudGroupPackagesCache || []).filter(
+        p => String(p.list_id) === String(listId));
+}
+
+// 获取并渲染云名单列表（同时拉一次小组包，用于显示每份名单有几个可用分组依据）
 async function fetchAndRenderCloudLists() {
     const container = document.getElementById('cloudListContainer');
     const emptyState = document.getElementById('cloudListEmpty');
@@ -2189,7 +2222,7 @@ async function fetchAndRenderCloudLists() {
     container.innerHTML = '<div style="text-align: center; padding: 40px; color: #8f8f8f;">加载中...</div>';
     emptyState.classList.add('hidden');
     
-    const result = await fetchCloudLists();
+    const [result, packageResult] = await Promise.all([fetchCloudLists(), fetchGroupPackages()]);
     
     if (!result.success) {
         if (result.error === '未登录') {
@@ -2202,6 +2235,7 @@ async function fetchAndRenderCloudLists() {
     }
     
     cloudListsCache = result.lists || [];
+    cloudGroupPackagesCache = packageResult.success ? (packageResult.packages || []) : [];
     renderCloudLists(cloudListsCache);
 }
 
@@ -2223,14 +2257,14 @@ function renderCloudLists(lists) {
     container.innerHTML = lists.map(list => {
         const isCurrent = listSourceMode === 'cloud' && currentCloudList
             && String(currentCloudList.list_id) === String(list.list_id);
-        const chartCount = list.seat_chart_count || 0;
+        const packageCount = groupPackagesForList(list.list_id).length;
         return `
         <div class="cloud-list-item${isCurrent ? ' current' : ''}" data-list-id="${escapeHtml(list.list_id)}">
             <div class="cloud-list-name">${escapeHtml(list.name)}${isCurrent ? '（当前使用）' : ''}</div>
             <div class="cloud-list-info">
                 <span>${list.item_count || 0}人</span>
                 ${(list.male_count || list.female_count) ? `<span style="color:#4da6ff;">♂ ${list.male_count || 0}</span><span style="color:#ff8fbf;">♀ ${list.female_count || 0}</span>` : ''}
-                ${chartCount > 0 ? `<span style="color:#ffd700;">${chartCount} 个座位表</span>` : ''}
+                ${packageCount > 0 ? `<span style="color:#ffd700;">${packageCount} 个小组包</span>` : ''}
             </div>
             <button class="cloud-list-select-btn" onclick="selectCloudList('${escapeHtml(list.list_id)}', this)">选择此名单</button>
         </div>
@@ -2238,7 +2272,7 @@ function renderCloudLists(lists) {
     }).join('');
 }
 
-// 选择云名单并导入（该名单下有座位表时，继续进入「选分组依据」这一步）
+// 选择云名单并导入（该名单下有小组包时，继续进入「选分组依据」这一步）
 async function selectCloudList(listId, button) {
     if (!listId || !button) return;
 
@@ -2280,21 +2314,26 @@ async function selectCloudList(listId, button) {
         imported = true;
         updateCloudButtonState();
 
-        // 该名单下没有座位表 -> 直接收工
-        const chartCount = meta ? (meta.seat_chart_count || 0) : 0;
-        if (chartCount <= 0) {
-            hideCloudListModal();
-            return;
+        // 该名单下没有小组包 -> 直接收工（缓存可能是旧的，先刷新确认一次）
+        if (groupPackagesForList(listId).length <= 0) {
+            const latest = await fetchGroupPackages();
+            if (latest.success) {
+                cloudGroupPackagesCache = latest.packages || [];
+            }
+            if (groupPackagesForList(listId).length <= 0) {
+                hideCloudListModal();
+                return;
+            }
         }
 
-        // 有座位表 -> 让用户挑一个作为分组依据（也可以选择不分组）
+        // 有小组包 -> 让用户挑一个作为分组依据（也可以选择不分组）
         button.disabled = false;
         button.textContent = originalText;
         if (listItem) {
             listItem.classList.remove('loading');
         }
-        showSeatChartStep();
-        await loadSeatChartsForList(listId);
+        showGroupPackageStep();
+        await loadGroupPackagesForList(listId);
     } catch (error) {
         console.error('选择名单失败:', error);
         if (!imported) {
@@ -2310,126 +2349,154 @@ async function selectCloudList(listId, button) {
     }
 }
 
-// 拉取某云名单下的座位表，并把每张表的「小组 + 成员」一并解析出来
-async function loadSeatChartsForList(listId) {
-    const container = document.getElementById('seatChartContainer');
-    const emptyState = document.getElementById('seatChartEmpty');
+// 小组包在列表里的唯一键：手动包按 package_id，自动包按座位表 id
+function groupPackageKey(pkg) {
+    return (pkg && pkg.kind === 'manual')
+        ? 'manual:' + pkg.package_id
+        : 'auto:' + pkg.seat_chart_id;
+}
+
+// 拉取某云名单下的小组包并渲染（手动包与座位表派生的自动包并列，都能当分组依据）
+async function loadGroupPackagesForList(listId) {
+    const container = document.getElementById('groupPackageContainer');
+    const emptyState = document.getElementById('groupPackageEmpty');
 
     if (!container || !emptyState) return;
 
     container.innerHTML = '<div style="text-align: center; padding: 40px; color: #8f8f8f;">加载中...</div>';
     emptyState.classList.add('hidden');
 
-    try {
-        const res = await fetch(`${getApiBasePath()}api/seat-charts`, {
-            method: 'GET',
-            credentials: 'include'
-        });
-        if (!res.ok) {
-            throw new Error('获取座位表失败');
-        }
-
-        const data = await res.json();
-        const mine = (data.seat_charts || []).filter(c => String(c.list_id) === String(listId));
-        if (!mine.length) {
-            cloudSeatChartsCache = [];
-            renderSeatCharts(cloudSeatChartsCache);
-            return;
-        }
-
-        // 分组信息只在座位表详情里，逐张补齐（同一名单下的座位表通常只有一两张）
-        const details = await Promise.all(mine.map(async c => {
-            try {
-                const r = await fetch(`${getApiBasePath()}api/seat-charts/${c.chart_id}`, {
-                    method: 'GET',
-                    credentials: 'include'
-                });
-                if (!r.ok) return null;
-                const d = await r.json();
-                return d.seat_chart || null;
-            } catch (e) {
-                return null;
-            }
-        }));
-
-        cloudSeatChartsCache = details.filter(Boolean).map(chart => Object.assign({}, chart, {
-            resolvedGroups: resolveChartGroups(chart),
-        }));
-        renderSeatCharts(cloudSeatChartsCache);
-    } catch (error) {
-        console.error('获取座位表失败:', error);
-        container.innerHTML = '<div style="text-align: center; padding: 40px; color: #ff6b6b;">加载失败：' + escapeHtml(error.message) + '</div>';
+    const result = await fetchGroupPackages();
+    if (!result.success) {
+        container.innerHTML = '<div style="text-align: center; padding: 40px; color: #ff6b6b;">加载失败：' + escapeHtml(result.error) + '</div>';
+        return;
     }
+
+    cloudGroupPackagesCache = result.packages || [];
+    renderGroupPackages(groupPackagesForList(listId));
 }
 
-// 渲染分组依据（座位表）列表
-function renderSeatCharts(charts) {
-    const container = document.getElementById('seatChartContainer');
-    const emptyState = document.getElementById('seatChartEmpty');
+// 渲染分组依据（小组包）列表
+function renderGroupPackages(packages) {
+    const container = document.getElementById('groupPackageContainer');
+    const emptyState = document.getElementById('groupPackageEmpty');
 
     if (!container || !emptyState) return;
 
-    if (!charts || !charts.length) {
+    if (!packages || !packages.length) {
         container.innerHTML = '';
         emptyState.classList.remove('hidden');
         return;
     }
 
     emptyState.classList.add('hidden');
-    container.innerHTML = charts.map(chart => {
-        const groups = chart.resolvedGroups || [];
-        const arranged = !!chart.arrangement;
-        const usable = groups.length > 0 && arranged;
+    container.innerHTML = packages.map(pkg => {
+        const groupCount = pkg.group_count || 0;
+        const memberCount = pkg.member_count || 0;
+        const usable = groupCount > 0 && memberCount > 0;
         const info = [
-            `${chart.seat_count || 0} 个座位`,
-            groups.length ? `${groups.length} 个小组` : '没有小组',
-            arranged ? '已排座' : '未排座',
+            pkg.kind === 'manual' ? '手动小组包' : '座位表自动包',
+            `${groupCount} 个小组`,
+            `${memberCount} 人`,
         ];
         const hint = usable ? '' :
-            `<div class="cloud-list-info" style="color:#ffa726;">${groups.length === 0 ? '该座位表还没有分组' : '该座位表还没有排座'}，无法按组抽选</div>`;
+            `<div class="cloud-list-info" style="color:#ffa726;">${groupCount === 0 ? '这个小组包还没有小组' : '这个小组包里还没有成员'}，无法按组抽选</div>`;
+        const key = groupPackageKey(pkg);
         return `
-        <div class="cloud-list-item" data-chart-id="${escapeHtml(chart.chart_id)}">
-            <div class="cloud-list-name">${escapeHtml(chart.name)}</div>
+        <div class="cloud-list-item" data-package-key="${escapeHtml(key)}">
+            <div class="cloud-list-name">${escapeHtml(pkg.name || '未命名小组包')}</div>
             <div class="cloud-list-info">${info.map(t => `<span>${escapeHtml(t)}</span>`).join('')}</div>
             ${hint}
-            <button class="cloud-list-select-btn"${usable ? '' : ' disabled'} onclick="selectSeatChart('${escapeHtml(chart.chart_id)}', this)">设为分组依据</button>
+            <button class="cloud-list-select-btn"${usable ? '' : ' disabled'} onclick="selectGroupPackage('${escapeHtml(key)}', this)">设为分组依据</button>
         </div>
     `;
     }).join('');
 }
 
-// 选定某张座位表作为分组依据
-function selectSeatChart(chartId, button) {
-    const chart = cloudSeatChartsCache.find(c => String(c.chart_id) === String(chartId));
-    if (!chart) {
-        showCustomAlert('座位表信息已失效，请重新选择', '提示');
+// 按包类型取详情：手动包走实体 id，自动包走座位表 id（只读实时派生）
+async function fetchGroupPackageDetail(pkg) {
+    const url = (pkg.kind === 'manual')
+        ? `${getApiBasePath()}api/group-packages/${encodeURIComponent(pkg.package_id)}`
+        : `${getApiBasePath()}api/group-packages/auto/${encodeURIComponent(pkg.seat_chart_id)}`;
+
+    const res = await fetch(url, {
+        method: 'GET',
+        credentials: 'include'
+    });
+    if (!res.ok) {
+        throw new Error(res.status === 404 ? '小组包不存在或已被删除' : '读取小组包失败');
+    }
+
+    const data = await res.json();
+    if (!data || (!data.package && !data.groups)) {
+        throw new Error('小组包不存在');
+    }
+    return data;
+}
+
+// 选定某个小组包作为分组依据
+async function selectGroupPackage(packageKey, button) {
+    const pkg = (cloudGroupPackagesCache || []).find(p => groupPackageKey(p) === packageKey);
+    if (!pkg) {
+        showCustomAlert('小组包信息已失效，请重新选择', '提示');
         return;
     }
 
-    const groups = chart.resolvedGroups || [];
-    if (!groups.length || !chart.arrangement) {
-        showCustomAlert('该座位表还没有分组或尚未排座，无法作为分组依据', '提示');
-        return;
+    const originalText = button ? button.textContent : '';
+    if (button) {
+        button.disabled = true;
+        button.textContent = '读取中...';
     }
 
-    currentSeatChart = { chart_id: chart.chart_id, name: chart.name, groups: groups };
-    pendingSeatChartId = chart.chart_id;
-    // 换了分组依据，之前挑过的小组一并作废
-    drawGroupFilter = { enabled: false, groupIds: [] };
-    groupMemberCache = null;
+    try {
+        const detail = await fetchGroupPackageDetail(pkg);
+        const groups = packageGroupsFromDetail(detail);
+        if (!groups.length) {
+            throw new Error('这个小组包还没有小组');
+        }
+        const memberTotal = groups.reduce((sum, g) => sum + g.members.length, 0);
+        if (!memberTotal) {
+            throw new Error('这个小组包里还没有成员，请先到 EasyCore 控制台里添加');
+        }
 
-    saveToLocalStorage();
-    updateCloudButtonState();
-    updateGroupFilterUI();
-    rebuildAvailableNamesCache();
+        currentGroupPackage = {
+            kind: pkg.kind,
+            package_id: pkg.kind === 'manual' ? pkg.package_id : null,
+            seat_chart_id: pkg.kind === 'auto' ? pkg.seat_chart_id : null,
+            list_id: pkg.list_id,
+            name: pkg.name || (detail.package && detail.package.name) || '',
+            groups: groups,
+        };
+        pendingGroupPackage = {
+            kind: currentGroupPackage.kind,
+            package_id: currentGroupPackage.package_id,
+            seat_chart_id: currentGroupPackage.seat_chart_id,
+            name: currentGroupPackage.name,
+        };
+        // 换了分组依据，之前挑过的小组一并作废
+        drawGroupFilter = { enabled: false, groupIds: [] };
+        groupMemberCache = null;
 
-    hideCloudListModal();
+        saveToLocalStorage();
+        updateCloudButtonState();
+        updateGroupFilterUI();
+        rebuildAvailableNamesCache();
+
+        hideCloudListModal();
+    } catch (error) {
+        console.error('读取小组包失败:', error);
+        showCustomAlert('无法使用该小组包：' + error.message, '提示');
+        if (button) {
+            button.disabled = false;
+            button.textContent = originalText;
+        }
+    }
 }
 
 // 放弃"分组依据"（只保留云名单，不做按组抽选）
-function clearSeatChartSelection() {
-    currentSeatChart = null;
-    pendingSeatChartId = null;
+function clearGroupPackageSelection() {
+    currentGroupPackage = null;
+    pendingGroupPackage = null;
     drawGroupFilter = { enabled: false, groupIds: [] };
     groupMemberCache = null;
 
@@ -2477,44 +2544,48 @@ async function restoreCloudListOnStartup() {
         );
     }
 
-    await syncCurrentSeatChart();
+    await syncCurrentGroupPackage();
     updateCloudButtonState();
     updateGroupFilterUI();
     rebuildAvailableNamesCache();
 }
 
-// 启动时刷新分组依据：座位表被删 / 改绑到别的名单 / 分组被删都会自动降级
-async function syncCurrentSeatChart() {
-    const chartId = pendingSeatChartId;
+// 启动时刷新分组依据：小组包被删 / 改绑到别的名单 / 小组被清空都会自动降级
+async function syncCurrentGroupPackage() {
+    const pending = pendingGroupPackage;
 
-    if (listSourceMode !== 'cloud' || !chartId || !currentCloudList) {
-        currentSeatChart = null;
-        pendingSeatChartId = null;
+    if (listSourceMode !== 'cloud' || !pending || !currentCloudList) {
+        currentGroupPackage = null;
+        pendingGroupPackage = null;
         drawGroupFilter = { enabled: false, groupIds: [] };
         groupMemberCache = null;
         return;
     }
 
     let groups;
+    let resolvedName = pending.name || '';
     try {
-        const res = await fetch(`${getApiBasePath()}api/seat-charts/${chartId}`, {
-            method: 'GET',
-            credentials: 'include'
-        });
-        if (!res.ok) throw new Error('座位表不存在或无权访问');
-        const data = await res.json();
-        const chart = data.seat_chart;
-        if (!chart) throw new Error('座位表不存在');
-        // 座位表必须仍绑在这份云名单上，否则这个分组依据已经过时
-        if (String(chart.list_id) !== String(currentCloudList.list_id)) {
-            throw new Error('座位表已不再属于该云名单');
+        const detail = await fetchGroupPackageDetail(pending);
+        const info = detail.package || {};
+        // 小组包必须仍绑在这份云名单上，否则这个分组依据已经过时
+        if (String(info.list_id) !== String(currentCloudList.list_id)) {
+            throw new Error('小组包已不再属于该云名单');
         }
-        groups = resolveChartGroups(chart);
-        currentSeatChart = { chart_id: chart.chart_id, name: chart.name, groups: groups };
+        groups = packageGroupsFromDetail(detail);
+        if (!groups.length) throw new Error('小组包里已经没有小组');
+        resolvedName = info.name || resolvedName;
+        currentGroupPackage = {
+            kind: pending.kind,
+            package_id: pending.kind === 'manual' ? pending.package_id : null,
+            seat_chart_id: pending.kind === 'auto' ? pending.seat_chart_id : null,
+            list_id: info.list_id,
+            name: resolvedName,
+            groups: groups,
+        };
     } catch (error) {
         console.warn('恢复分组依据失败，已放弃按组抽选:', error);
-        currentSeatChart = null;
-        pendingSeatChartId = null;
+        currentGroupPackage = null;
+        pendingGroupPackage = null;
         drawGroupFilter = { enabled: false, groupIds: [] };
         groupMemberCache = null;
         saveToLocalStorage();
@@ -2542,7 +2613,7 @@ let groupPickDraft = new Set();
 // 点击「挑选小组」：先问单选还是多选
 function openGroupPickFlow() {
     if (!isGroupFilterVisible()) {
-        showCustomAlert('当前没有可用的分组依据。\n需要先选择云名单，并在该名单下选好一个已有分组的座位表。', '提示');
+        showCustomAlert('当前没有可用的分组依据。\n需要先选择云名单，并在该名单下选好一个已有成员的小组包。', '提示');
         return;
     }
     const modal = document.getElementById('groupModeModal');
@@ -2587,7 +2658,7 @@ function renderGroupList() {
     const emptyState = document.getElementById('groupListEmpty');
     if (!container || !emptyState) return;
 
-    const groups = (currentSeatChart && currentSeatChart.groups) || [];
+    const groups = (currentGroupPackage && currentGroupPackage.groups) || [];
     const hasMembers = groups.some(g => (g.members || []).length > 0);
     if (!groups.length || !hasMembers) {
         container.innerHTML = '';
@@ -2598,7 +2669,7 @@ function renderGroupList() {
 
     container.innerHTML = groups.map(g => {
         const members = g.members || [];
-        // 只展示前 3 名，多的用省略号（完整名单到控制台的座位表里看）
+        // 只展示前 3 名，多的用省略号（完整小组到控制台的小组包里看）
         const preview = members.slice(0, 3).join('，');
         const memberText = members.length
             ? '成员：' + escapeHtml(preview) + (members.length > 3 ? '......' : '')
@@ -2905,8 +2976,8 @@ function initNameSelectModal() {
 function initCloudListModal() {
     const closeCloudListBtn = document.getElementById('closeCloudListBtn');
     const cloudListModal = document.getElementById('cloudListModal');
-    const seatChartBackBtn = document.getElementById('seatChartBackBtn');
-    const seatChartSkipBtn = document.getElementById('seatChartSkipBtn');
+    const groupPackageBackBtn = document.getElementById('groupPackageBackBtn');
+    const groupPackageSkipBtn = document.getElementById('groupPackageSkipBtn');
 
     if (closeCloudListBtn) {
         closeCloudListBtn.addEventListener('click', () => {
@@ -2923,17 +2994,17 @@ function initCloudListModal() {
     }
 
     // 第二步 -> 回第一步重新选名单（名单已经导入过了，选新的会覆盖）
-    if (seatChartBackBtn) {
-        seatChartBackBtn.addEventListener('click', () => {
+    if (groupPackageBackBtn) {
+        groupPackageBackBtn.addEventListener('click', () => {
             showCloudListStep1();
             fetchAndRenderCloudLists();
         });
     }
 
-    // 不按座位表分组：只保留云名单，不做按组抽选
-    if (seatChartSkipBtn) {
-        seatChartSkipBtn.addEventListener('click', () => {
-            clearSeatChartSelection();
+    // 不按小组包分组：只保留云名单，不做按组抽选
+    if (groupPackageSkipBtn) {
+        groupPackageSkipBtn.addEventListener('click', () => {
+            clearGroupPackageSelection();
             hideCloudListModal();
         });
     }
@@ -3184,7 +3255,7 @@ function initUserAvatar() {
         });
     }
 
-    // 打开控制台（名单 / 座位表 / 前缀都在那边管，云名单按钮只负责"用哪一份"）
+    // 打开控制台（名单 / 座位表 / 小组包 / 前缀都在那边管，云名单按钮只负责"用哪一份"）
     const openConsoleBtn = document.getElementById('openConsoleBtn');
     if (openConsoleBtn) {
         openConsoleBtn.addEventListener('click', () => {

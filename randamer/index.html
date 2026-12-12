@@ -654,7 +654,7 @@ input:checked + .slider:before {
     box-shadow: 0 0 18px rgba(255, 143, 191, 0.65);
 }
 
-/* ===== 按组抽选（面板内的区块，仅云名单 + 已选座位表 + 该表有分组时出现） ===== */
+/* ===== 按组抽选（面板内的区块，仅云名单 + 已选小组包 + 该包有分组时出现） ===== */
 /* 面板内容宽 196px（232 - 2×18），「挑选小组 + 取消小组」并排刚好放得下
    （约 93 + 8 + 76 = 177px）。这里不再需要锁死行高：面板高度随内容自适应，
    小组多就多占几行，点名框完全不受影响。 */
@@ -3455,7 +3455,7 @@ footer {
                 </div>
             </section>
 
-            <!-- 按组抽选：仅「云名单模式 + 已选座位表 + 该座位表有分组」时出现，可与性别筛选同时生效 -->
+            <!-- 按组抽选：仅「云名单模式 + 已选小组包 + 该小组包有分组」时出现，可与性别筛选同时生效 -->
             <section class="filter-section hidden" id="groupFilterContainer">
                 <div class="filter-section-title" id="groupFilterText">按组抽选</div>
                 <div class="group-filter-row">
@@ -3524,20 +3524,20 @@ footer {
                     <span>请先在云端创建名单</span>
                 </div>
             </div>
-            <!-- 第二步：分组依据（只有该云名单下存在座位表时才进入） -->
-            <div class="cloud-list-body hidden" id="seatChartBody">
-                <p class="cloud-list-subtitle">该云名单有座位表，可选一个作为「按组抽选」的分组依据</p>
-                <div class="cloud-list-container" id="seatChartContainer">
+            <!-- 第二步：分组依据（只有该云名单下存在小组包时才进入） -->
+            <div class="cloud-list-body hidden" id="groupPackageBody">
+                <p class="cloud-list-subtitle">该云名单有小组包，可选一个作为「按组抽选」的分组依据</p>
+                <div class="cloud-list-container" id="groupPackageContainer">
                 </div>
-                <div class="cloud-list-empty hidden" id="seatChartEmpty">
+                <div class="cloud-list-empty hidden" id="groupPackageEmpty">
                     <svg viewBox="0 0 24 24" fill="currentColor" width="48" height="48"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
-                    <p>加载中...</p>
-                    <span>正在读取座位表信息</span>
+                    <p>这份名单还没有小组包</p>
+                    <span>请先到 EasyCore 控制台里新建小组包并添加成员</span>
                 </div>
             </div>
-            <div class="cloud-list-footer hidden" id="seatChartFooter">
-                <button class="action-btn btn-secondary" id="seatChartBackBtn">返回名单列表</button>
-                <button class="action-btn btn-secondary" id="seatChartSkipBtn">不按座位表分组</button>
+            <div class="cloud-list-footer hidden" id="groupPackageFooter">
+                <button class="action-btn btn-secondary" id="groupPackageBackBtn">返回名单列表</button>
+                <button class="action-btn btn-secondary" id="groupPackageSkipBtn">不按小组包分组</button>
             </div>
         </div>
     </div>
@@ -3574,8 +3574,8 @@ footer {
                 <div class="group-list-container" id="groupListContainer">
                 </div>
                 <div class="cloud-list-empty hidden" id="groupListEmpty">
-                    <p>这个座位表还没有排座</p>
-                    <span>请先到 EasyCore 控制台的座位表里完成排座，再回来按组抽选</span>
+                    <p>这个小组包还没有小组</p>
+                    <span>请先到 EasyCore 控制台的「小组包」里新建小组并添加成员，再回来按组抽选</span>
                 </div>
             </div>
             <div class="cloud-list-footer">

@@ -64,6 +64,11 @@
           <span class="ov-sep">至</span>
           <input type="date" id="ovTo" title="结束日期" aria-label="结束日期">
         </div>
+        <label class="ov-archived" title="打开后统计范围包含已归档周期里的加/扣分记录">
+          <input type="checkbox" id="ovArchived">
+          <span class="ova-track"><span class="ova-knob"></span></span>
+          <span class="ova-text">包括已归档数据</span>
+        </label>
         <span class="ov-range-hint" id="ovRangeHint"></span>
       </div>
       <div class="ov-stats" id="ovCards"></div>
@@ -74,9 +79,13 @@
   <!-- 积分操作 -->
   <div class="view-panel active" id="operate-panel">
     <div class="edit-names-body" id="operateBody">
-      <div style="display:flex;align-items:center;gap:10px;padding:4px 0 12px;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 0 12px;">
         <div class="score-search" style="width:240px;max-width:60vw;">
           <input type="text" id="searchInput" placeholder="搜索名字…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="sort-switch" id="sortSwitch" role="group" aria-label="排序方式">
+          <button class="sort-btn active" type="button" data-mode="name">按名字</button>
+          <button class="sort-btn" type="button" data-mode="group" disabled>按小组</button>
         </div>
         <span class="tb-hint" id="studentHint"></span>
       </div>

@@ -4,8 +4,9 @@ import { apiGet } from './api.js';
 import { toast, escapeHtml } from './ui.js';
 import { cmpName } from './pinyin.js';
 
-let ovFilter, ovCards, ovTableWrap, ovFrom, ovTo, ovRangeHint;
+let ovFilter, ovCards, ovTableWrap, ovFrom, ovTo, ovRangeHint, ovArchived;
 let currentDays = 30;   // 默认 30 天
+let includeArchived = false;   // 「包括已归档数据」：统计范围是否含已归档周期
 
 export function initOverview(refs) {
   ovFilter = refs.ovFilter;
@@ -14,6 +15,7 @@ export function initOverview(refs) {
   ovFrom = refs.ovFrom;
   ovTo = refs.ovTo;
   ovRangeHint = document.getElementById('ovRangeHint');
+  ovArchived = document.getElementById('ovArchived');
 
   ovFilter.querySelectorAll('.qbtn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -27,6 +29,14 @@ export function initOverview(refs) {
   ovFilter.querySelectorAll('.qbtn[data-days="30"]').forEach(b => b.classList.add('on'));
   ovFrom.addEventListener('change', () => { currentDays = 0; ovFilter.querySelectorAll('.qbtn').forEach(b => b.classList.remove('on')); renderOverview(); });
   ovTo.addEventListener('change', () => { currentDays = 0; ovFilter.querySelectorAll('.qbtn').forEach(b => b.classList.remove('on')); renderOverview(); });
+  // 只在本次会话内生效：开关状态不持久化，避免下次进总览看到「翻倍」的分数却想不起原因
+  if (ovArchived) {
+    includeArchived = ovArchived.checked;
+    ovArchived.addEventListener('change', () => {
+      includeArchived = ovArchived.checked;
+      renderOverview();
+    });
+  }
 
   paintRangeHint();
 }
@@ -57,6 +67,7 @@ function paintRangeHint() {
   } else {
     text = '全部记录';
   }
+  if (includeArchived) text += ' · 含归档';
   ovRangeHint.textContent = text;
 }
 
@@ -66,6 +77,7 @@ export function renderOverview() {
   const params = new URLSearchParams();
   if (r.from) params.set('from', r.from);
   if (r.to) params.set('to', r.to);
+  if (includeArchived) params.set('include_archived', '1');
   apiGet('/easycore/api/score/tables/' + state.tableId + '/overview?' + params.toString())
     .then(data => draw(data.overview))
     .catch(e => toast(e.message, true));

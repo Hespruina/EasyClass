@@ -1,7 +1,7 @@
 // 易积分 · 入口
 import { state } from './state.js';
 import { apiGet, CONSOLE_URL } from './api.js';
-import { initCards, renderCards, setBatchMode, getSelectedItemIds } from './cards.js';
+import { initCards, renderCards, setBatchMode, getSelectedItemIds, syncSortUI } from './cards.js';
 import { initModal, openModal } from './modal.js';
 import { initOverview, renderOverview } from './overview.js';
 import { initLedger, renderLedger } from './ledger.js';
@@ -10,11 +10,45 @@ import { toast, showLoading, hideLoading } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 
-function applyTable(table) {
+/* 小组分类绑定的唯一键（kind + id）：变了才需要重新拉一次分组成员 */
+function bindingKey(table) {
+  if (!table) return '';
+  const kind = table.group_package_kind;
+  const id = table.group_package_id;
+  return kind && id ? kind + ':' + id : '';
+}
+
+/* 拉取绑定的小组包成员。手动包走 /group-packages/<id>，
+   座位表自动包走 /group-packages/auto/<chart_id>，两者返回结构一致。
+   拉不到（无权限 / 包被删 / 网络抖动）一律降级为空分组：
+   分组视图自动退回名字排序，不影响加减分本身。 */
+async function loadGroups() {
+  const t = state.table;
+  if (!t || !t.group_package_kind || !t.group_package_id) { state.groups = []; return; }
+  const path = t.group_package_kind === 'auto'
+    ? '/easycore/api/group-packages/auto/' + t.group_package_id
+    : '/easycore/api/group-packages/' + t.group_package_id;
+  try {
+    const data = await apiGet(path);
+    state.groups = (data.groups || []).map(g => ({
+      name: g.name || '',
+      members: (g.members || []).map(m => (m && m.name) || '').filter(Boolean),
+    }));
+  } catch (e) {
+    state.groups = [];
+  }
+}
+
+/* forceGroups：显式刷新（打开表 / 点刷新）时强制重拉分组成员 ——
+   老师可能刚在 EasyCore 里调过小组，键没变也要拿到最新的组。 */
+async function applyTable(table, forceGroups) {
+  const prevKey = bindingKey(state.table);
   state.table = table;
   state.balances = table.balances || [];
   state.directOffset = table.offset_mode === 'direct';
   paintTableHint();
+  if (forceGroups || bindingKey(table) !== prevKey) await loadGroups();
+  syncSortUI();
   // 抵消模式决定总览的版式（两榜 / 总分榜）。首屏有可能在表配置回来之前就切到总览，
   // 拿不到 offset_mode 就会画错版式，所以配置到位后若正停在总览页就重画一次。
   // 顺带：另一台设备加分时，停在这两个页面上的设备也要跟着更新。
@@ -56,7 +90,7 @@ function onTablesChanged(msg) {
 async function refresh() {
   try {
     const data = await apiGet('/easycore/api/score/tables/' + state.tableId);
-    applyTable(data.table);
+    await applyTable(data.table, true);
     renderCards();
     await loadTableList();
   } catch (e) { /* 静默 */ }
@@ -66,7 +100,7 @@ async function loadTable() {
   showLoading('加载中…');
   try {
     const data = await apiGet('/easycore/api/score/tables/' + state.tableId);
-    applyTable(data.table);
+    await applyTable(data.table, true);
     renderCards();
     await loadTableList();
   } catch (e) {
@@ -128,6 +162,7 @@ function boot() {
     alphaIndex: $('alphaIndex'),
     searchInput: $('searchInput'),
     operateBody: $('operateBody'),
+    sortSwitch: $('sortSwitch'),
   });
   initModal({
     overlay: $('scoreModal'),
@@ -158,7 +193,7 @@ function boot() {
     searchInput: $('ledgerSearch'),
     searchClear: $('ledgerSearchClear'),
     ledgerHint: $('ledgerHint'),
-    onChanged: (table) => { applyTable(table); renderCards(); },
+    onChanged: (table) => { applyTable(table).then(renderCards); },
   });
 
   // tab 切换
@@ -198,7 +233,7 @@ function boot() {
 
   loadTable().then(() => {
     connectWS({
-      onState: (table) => { applyTable(table); renderCards(); },
+      onState: (table) => { applyTable(table).then(renderCards); },
       onTables: onTablesChanged,
       onStatus: paintSyncState,
     });

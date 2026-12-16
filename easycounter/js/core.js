@@ -140,24 +140,24 @@ const card = document.createElement('div');
 card.className = 'vote-card';
 card.dataset.index = index;
 card.dataset.name = item.name;
-if (appState.touchMode === 'touch') {
-// 触屏模式：只绑定 touch 事件
+// 触屏与鼠标处理器始终全部绑定，由 appState.touchMode 决定哪个生效。
+// 以前按模式二选一绑定、切换时 renderGrid() 重建整张网格：切换发生在事件派发途中，
+// 被移除的旧卡片收不到后续 touchstart/click，而触摸补发的合成 mousedown 又触发反向切换，
+// 表现为触屏点不动、鼠标正常。
 card.addEventListener('touchstart', handleTouchStart, {passive: false});
 card.addEventListener('touchend', handleTouchEnd, {passive: false});
 card.addEventListener('touchcancel', handleTouchCancel, {passive: false});
-} else {
-// 鼠标模式：只绑定 mouse 和 click 事件
 card.addEventListener('mousedown', handleMouseDown);
 card.addEventListener('mouseup', handleMouseUp);
 card.addEventListener('mouseleave', handleMouseUp);
 card.addEventListener('click', (e) => {
+if (appState.touchMode !== 'mouse' || isRecentTouch()) return;
 if (e.target.classList.contains('minus-btn') || e.target.closest('.minus-btn')) {
 subVote(item.name);
 return;
 }
 addVote(item.name);
 });
-}
 card.innerHTML = `
 <div class="student-name">${item.name}</div>
 <div class="score-container">
@@ -197,41 +197,47 @@ if (grouped[letter].some((entry) => entry.name === item.name)) return letter;
 const first = String((item && item.name) || '').charAt(0).toUpperCase();
 return /^[A-Z]$/.test(first) ? first : '#';
 }
-// 设置网格容器的操作方式自动检测：检测到与当前模式不同的输入时静默自动切换
-function setupGridMismatchDetection() {
-// 移除旧的事件监听
-grid.removeEventListener('mousedown', handleGridMouseDown);
-grid.removeEventListener('touchstart', handleGridTouchStart);
-if (appState.touchMode === 'touch') {
-// 触屏模式下，监听鼠标事件来检测不匹配
-grid.addEventListener('mousedown', handleGridMouseDown);
-} else {
-// 鼠标模式下，监听触摸事件来检测不匹配（使用捕获阶段确保优先触发）
-grid.addEventListener('touchstart', handleGridTouchStart, { capture: true });
+// 网格容器的操作方式自动检测：两种输入监听常驻，切换时只改状态和提示文案，
+// 不重建 DOM，保证触发切换的那一次触摸/点击也能正常计分。
+let gridMismatchBound = false;
+function isRecentTouch() {
+return performance.now() - lastTouchTime < 700;
 }
+function setupGridMismatchDetection() {
+if (gridMismatchBound) return;
+gridMismatchBound = true;
+// 捕获阶段监听 touchstart，确保在卡片自身的 touchstart 之前完成模式切换
+grid.addEventListener('touchstart', handleGridTouchStart, { capture: true, passive: true });
+grid.addEventListener('mousedown', handleGridMouseDown);
 }
 function handleGridMouseDown(e) {
+if (isRecentTouch()) return; // 触摸后浏览器补发的合成鼠标事件，不算鼠标操作
 if (e.target.closest('.vote-card') || e.target.closest('.minus-btn')) {
+lastTouchTime = -Infinity; // 确认为真实鼠标，放行随后的 click
 setTouchMode('mouse');
 }
 }
 function handleGridTouchStart(e) {
+lastTouchTime = performance.now();
 if (e.target.closest('.vote-card') || e.target.closest('.minus-btn')) {
 setTouchMode('touch');
 }
 }
 function handleMouseDown(e) {
+if (appState.touchMode !== 'mouse' || isRecentTouch()) return;
 const btn = e.target.closest('.minus-btn');
 const card = e.currentTarget;
 if (btn) btn.classList.add('is-pressed'); else card.classList.add('is-pressed');
 }
 function handleMouseUp(e) {
+if (appState.touchMode !== 'mouse') return;
 const btn = e.target.closest('.minus-btn');
 const card = e.currentTarget;
 if (btn) btn.classList.remove('is-pressed');
 if (card) card.classList.remove('is-pressed');
 }
 function handleTouchStart(e) {
+lastTouchTime = performance.now();
 for (let i = 0; i < e.changedTouches.length; i++) {
 const touch = e.changedTouches[i];
 const target = document.elementFromPoint(touch.clientX, touch.clientY);
@@ -271,6 +277,7 @@ data.card.classList.remove('is-pressed');
 }
 }
 function handleTouchEnd(e) {
+lastTouchTime = performance.now();
 let shouldPreventDefault = false;
 for (let i = 0; i < e.changedTouches.length; i++) {
 const touch = e.changedTouches[i];
@@ -403,9 +410,14 @@ settingsModal.classList.remove('hiding');
 }, 300);
 }
 function setTouchMode(mode) {
+if (appState.touchMode === mode) return;
 appState.touchMode = mode;
-renderGrid();
-updateRankList(true);
+updateTouchModeUI();
+}
+// 只刷新提示文案，不重建卡片（重建会把正在进行的触摸/点击目标从 DOM 摘掉）
+function updateTouchModeUI() {
+const hint = appState.touchMode === 'touch' ? '按压即计分' : '点击加分';
+grid.querySelectorAll('.hint-text').forEach((el) => { el.textContent = hint; });
 }
 // 名字卡片布局：混排 / 按拼音分行（本机偏好，与搜索模式、主题一样存 localStorage）
 function updateCardLayoutUI() {

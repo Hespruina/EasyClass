@@ -1,16 +1,19 @@
 /*
- * EasyCounter 纯云端数据层
+ * EasyCounter 纯云端数据层（2026-12 增量同步版）
  *
- * 浏览器不再保存任何计票数据（名单 / 票数 / 排名），全部以 counter.db 为准：
- *   - 每个操作（加票 / 减票 / 清空 / 改名单）都走一次 POST /ops 立即落库；
- *   - WebSocket 带 5s 心跳，把权威快照推给同账号的其它设备；
+ * 浏览器不保存任何计票数据（名单 / 票数 / 排名），全部以 counter.db 为准：
+ *   - 点击时本地先 +1，操作进 outbox 队列，单请求串行批量提交；
+ *   - 每次提交带 `device_id + seq`，服务端按序号幂等去重：请求丢了就重发，
+ *     不会重复计票；
+ *   - WebSocket 推送的是**增量**「谁加减了多少票」而不是整份快照，
+ *     接收方按 revision 水位连续应用；接不上就发 state_request 补快照；
  *   - revision 单调递增，只接受比本地更新的快照，网络乱序不会回退。
  *
- * 防闪烁：显示值 = 服务器权威值 + 在途增量（pendingOps）。每个 POST 带 tag，
- * 响应回显 tag 后销账——连点时先回来的旧快照不会把显示值盖回过去。
- * 服务端广播跳过发起者连接（hello 下发的 conn_id 随 ops 带回），不产生回声。
+ * 显示值 = 服务器权威值 + outbox 里未确认的增量。服务端回执带回每笔操作
+ * 的最终票数，销账后显示值不会忽大忽小；失败不再清空队列，而是退避重发。
  *
- * 本机 localStorage 只剩 UI 偏好（搜索模式 / 主题），与计票数据无关。
+ * 本机 sessionStorage 只放设备标识、序号与待发队列（按标签页隔离，
+ * 刷新页面仍保留）；localStorage 只剩 UI 偏好（搜索模式 / 主题）。
  */
 const CloudSync = (function () {
     'use strict';
@@ -22,6 +25,12 @@ const CloudSync = (function () {
     const RETRY_STEP = 1000;
     const RETRY_CAP = 2000;
     const RETRY_STEADY = 1000;
+
+    const MAX_BATCH = 25;              // 单次最多提交多少笔操作
+    const MAX_OUTBOX = 500;            // 待发队列上限，防止异常时无限增长
+    const DEVICE_KEY = 'ec.device';
+    const SEQ_PREFIX = 'ec.seq.';
+    const OUTBOX_PREFIX = 'ec.outbox.';
 
     function apiBase() {
         const pathname = window.location.pathname;
@@ -60,6 +69,7 @@ const CloudSync = (function () {
             const msg = (data && (data.error || data.message)) || ('HTTP ' + response.status);
             const err = new Error(msg);
             err.status = response.status;
+            err.code = data && data.code;
             throw err;
         }
         return data || {};
@@ -83,54 +93,133 @@ const CloudSync = (function () {
         return Math.min(RETRY_STEP * Math.pow(2, dropFails - 2), RETRY_CAP);
     }
 
-    // ---------- 在途增量（防闪烁核心） ----------
-    // 显示值 = 服务器权威值 + 尚未确认的本地增量。点击时本地先 +1 并记一条
-    // pending（tag 与 POST 一一对应）；响应回显 tag 后销账。这样快点的多笔
-    // 点击之间，先回来的旧快照不会把显示值「盖回过去」（忽大忽小的根源）。
-    let serverVotes = {};              // 最近一次权威快照的票数（不含 pending）
-    let serverTotal = 0;               // 最近一次权威快照的总票数
-    const pendingOps = new Map();      // tag -> { name, delta }  （delta: +1 / -1）
-    let opSeq = 0;
+    // ---------- 设备标识与序号（幂等键） ----------
+    // 每个标签页一个 device_id（sessionStorage：刷新保留、多标签页互不干扰）；
+    // 序号按任务递增，服务端记录每个设备在每个任务上应用到的最大 seq。
+    let deviceId = null;
+    let seqCounter = 0;
+
+    function ensureDeviceId() {
+        if (deviceId) return deviceId;
+        try {
+            deviceId = sessionStorage.getItem(DEVICE_KEY);
+        } catch (e) { deviceId = null; }
+        if (!deviceId) {
+            deviceId = 'd' + Math.random().toString(36).slice(2, 10) +
+                       Date.now().toString(36);
+            try { sessionStorage.setItem(DEVICE_KEY, deviceId); } catch (e) { /* 忽略 */ }
+        }
+        return deviceId;
+    }
+
+    function seqKey() { return SEQ_PREFIX + (taskId == null ? 'list' : taskId); }
+    function outboxKey() { return OUTBOX_PREFIX + (taskId == null ? 'list' : taskId); }
+
+    function loadSeq() {
+        try {
+            seqCounter = Number(sessionStorage.getItem(seqKey())) || 0;
+        } catch (e) { seqCounter = 0; }
+    }
+
+    function nextSeq() {
+        seqCounter += 1;
+        try { sessionStorage.setItem(seqKey(), String(seqCounter)); } catch (e) { /* 忽略 */ }
+        return seqCounter;
+    }
+
+    // ---------- 待发队列（outbox） ----------
+    // 显示值 = 服务器权威值 + 尚未确认的增量。点击先入队并本地生效；
+    // 提交成功后按 seq 销账；失败保留队列退避重发，由服务端幂等去重兜底。
+    let outbox = [];                   // [{ seq, op, name }]
+    let inFlight = false;
+    let retryTimer = null;
+    let retryDelay = 500;
+    let flushToken = 0;
+
+    function persistOutbox() {
+        try {
+            if (outbox.length) sessionStorage.setItem(outboxKey(), JSON.stringify(outbox));
+            else sessionStorage.removeItem(outboxKey());
+        } catch (e) { /* 隐私模式 / 容量超限：只保留内存队列 */ }
+    }
+
+    function loadOutbox() {
+        outbox = [];
+        try {
+            const raw = sessionStorage.getItem(outboxKey());
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (Array.isArray(parsed)) {
+                outbox = parsed.filter(function (o) {
+                    return o && typeof o.seq === 'number' && typeof o.name === 'string';
+                });
+            }
+        } catch (e) { outbox = []; }
+        if (seqCounter < outbox.reduce(function (m, o) { return Math.max(m, o.seq); }, 0)) {
+            seqCounter = outbox.reduce(function (m, o) { return Math.max(m, o.seq); }, 0);
+        }
+    }
 
     function pendingFor(name) {
         let d = 0;
-        pendingOps.forEach(function (p) {
-            if (p.name === name) d += p.delta;
+        outbox.forEach(function (o) {
+            if (o.name === name) d += o.op === 'sub' ? -1 : 1;
         });
         return d;
-    }
-    function pendingTotal() {
-        let d = 0;
-        pendingOps.forEach(function (p) { d += p.delta; });
-        return d;
-    }
-    function clearPending() {
-        pendingOps.clear();
-        opSeq = 0;
     }
 
-    // 权威值没变、只销了账时，acceptTask 会因 revision 相同而拒绝重绘；
-    // 这里按名字用「权威值 + 剩余 pending」修正显示（不触发 pulse 动画）。
-    function syncNames(names) {
-        let touched = false;
-        names.forEach(function (name) {
-            const item = appState.namesData.find(function (i) { return i.name === name; });
-            if (!item) return;
-            const idx = appState.namesData.indexOf(item);
-            const shown = (serverVotes[name] || 0) + pendingFor(name);
-            appState.votes[name] = shown;
-            const el = document.getElementById('score-' + idx);
-            if (el) {
-                if (el.innerText !== String(shown)) el.innerText = shown;
-                if (shown > 10) el.classList.add('high-score');
-                else el.classList.remove('high-score');
-            }
-            touched = true;
+    function pendingTotal() {
+        let d = 0;
+        outbox.forEach(function (o) { d += o.op === 'sub' ? -1 : 1; });
+        return d;
+    }
+
+    // ---------- 服务器权威值 ----------
+    let serverVotes = {};              // 最近一次权威值的票数（不含 outbox）
+    let serverTotal = 0;
+    let nameIndex = new Map();         // 姓名 -> 下标，千人名单下避免 O(n²) 查找
+
+    function rebuildNameIndex() {
+        nameIndex = new Map();
+        appState.namesData.forEach(function (item, idx) {
+            if (item && !nameIndex.has(item.name)) nameIndex.set(item.name, idx);
         });
-        if (touched) {
+    }
+
+    function shownVote(name) {
+        return (serverVotes[name] || 0) + pendingFor(name);
+    }
+
+    function setShown(name) {
+        const idx = nameIndex.get(name);
+        if (idx === undefined) return;
+        const shown = shownVote(name);
+        appState.votes[name] = shown;
+        const el = document.getElementById('score-' + idx);
+        if (!el) return;
+        if (el.innerText !== String(shown)) el.innerText = shown;
+        if (shown > 10) el.classList.add('high-score');
+        else el.classList.remove('high-score');
+    }
+
+    // 排名与总数按时间窗节流：千人名单下逐次重排会拖慢连点手感
+    let listPaintPending = false;
+    function scheduleListPaint() {
+        if (listPaintPending) return;
+        listPaintPending = true;
+        setTimeout(function () {
+            listPaintPending = false;
             if (typeof updateRankList === 'function') updateRankList();
             if (typeof updateTotal === 'function') updateTotal();
-        }
+        }, 120);
+    }
+
+    function repaintVotes(names) {
+        const list = names && names.length
+            ? names
+            : appState.namesData.map(function (i) { return i.name; });
+        list.forEach(setShown);
+        appState.totalVotes = serverTotal + pendingTotal();
+        scheduleListPaint();
     }
 
     function signature(state) {
@@ -146,8 +235,9 @@ const CloudSync = (function () {
         appState.namesData = Array.isArray(s.namesData) ? s.namesData : [];
         appState.groupedByLetter = s.groupedByLetter || {};
         appState.availableLetters = Array.isArray(s.availableLetters) ? s.availableLetters : [];
+        rebuildNameIndex();
 
-        // 记录权威值，再叠加在途增量得到显示值
+        // 记录权威值，再叠加 outbox 里未确认的增量得到显示值
         serverVotes = (s.votes && typeof s.votes === 'object') ? s.votes : {};
         serverTotal = Number(s.totalVotes) || 0;
         appState.namesData.forEach(function (item) {
@@ -155,23 +245,21 @@ const CloudSync = (function () {
         });
         appState.votes = {};
         appState.namesData.forEach(function (item) {
-            appState.votes[item.name] = (serverVotes[item.name] || 0) + pendingFor(item.name);
+            appState.votes[item.name] = shownVote(item.name);
         });
         appState.totalVotes = serverTotal + pendingTotal();
 
         if (changedNames && typeof renderGrid === 'function') {
             renderGrid();
         } else {
-            appState.namesData.forEach(function (item) {
-                const idx = appState.namesData.indexOf(item);
+            appState.namesData.forEach(function (item, idx) {
                 const el = document.getElementById('score-' + idx);
-                if (el) {
-                    const shown = appState.votes[item.name];
-                    // 值没变就不写 DOM：响应/广播风暴下不再有无谓的重绘闪烁
-                    if (el.innerText !== String(shown)) el.innerText = shown;
-                    if (shown > 10) el.classList.add('high-score');
-                    else el.classList.remove('high-score');
-                }
+                if (!el) return;
+                const shown = appState.votes[item.name];
+                // 值没变就不写 DOM：响应/广播风暴下不再有无谓的重绘闪烁
+                if (el.innerText !== String(shown)) el.innerText = shown;
+                if (shown > 10) el.classList.add('high-score');
+                else el.classList.remove('high-score');
             });
         }
         if (typeof updateRankList === 'function') updateRankList(!!changedNames);
@@ -190,6 +278,19 @@ const CloudSync = (function () {
         return true;
     }
 
+    // WS 快照回带的 device_seq：<= 它的队列项其实已经落库，直接销账
+    function dropAcked(deviceSeq, deviceRevision) {
+        if (typeof deviceSeq !== 'number') return;
+        // 快照版本还没追上这台设备最后一次应用的操作：它可能不包含那几票，先不销账
+        if (typeof deviceRevision === 'number' && revision < deviceRevision) return;
+        const before = outbox.length;
+        outbox = outbox.filter(function (o) { return o.seq > deviceSeq; });
+        if (outbox.length !== before) {
+            persistOutbox();
+            repaintVotes();
+        }
+    }
+
     function setSyncStatus(text, kind) {
         const el = document.getElementById('taskSyncStatus');
         if (!el) return;
@@ -200,6 +301,16 @@ const CloudSync = (function () {
             inner.textContent = text || '';
             inner.dataset.kind = kind || 'ok';
         }
+    }
+
+    function updateStatusAfterSettle() {
+        if (!outbox.length) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                setSyncStatus('实时同步已连接', 'ok');
+            }
+            return;
+        }
+        setSyncStatus('有 ' + outbox.length + ' 条操作待同步…', 'warn');
     }
 
     // ---------- REST ----------
@@ -217,57 +328,74 @@ const CloudSync = (function () {
     }
     function deleteTask(id) { return api('api/counter/tasks/' + id, { method: 'DELETE' }); }
 
-    async function op(operation, extra, tag) {
+    // reset / set_names 这类「绝对操作」：覆盖掉在途的加/减票，单笔提交
+    async function op(operation, extra, seq) {
         if (!taskId) throw new Error('当前没有打开的计票任务');
         const body = Object.assign({ op: operation }, extra || {});
-        if (tag !== undefined) body.tag = tag;
+        body.seq = seq;
+        body.device_id = ensureDeviceId();
         // 带上自己的 WS 连接 id：服务端广播跳过本机，彻底不回声
         if (connId) body.conn_id = connId;
         const data = await api('api/counter/tasks/' + taskId + '/ops',
                                { method: 'POST', body: body });
-        // 销账后再 paint：快照(权威) + 剩余 pending = 正确显示值
-        const settledNames = settlePending(tag);
-        const accepted = acceptTask(data.task, false);
-        if (settledNames && !accepted) syncNames(settledNames);
-        return data.task;
+        if (data && data.task) {
+            acceptTask(data.task, false);
+        } else if (data && typeof data.revision === 'number' && data.revision > revision) {
+            revision = data.revision;
+        }
+        outbox = outbox.filter(function (o) { return o.seq > seq; });
+        persistOutbox();
+        repaintVotes();
+        return data ? data.task : null;
     }
 
-    // tag 的响应回来了 = 权威快照已包含该笔操作，从 pending 中销账。
-    // 返回受影响的名字（供快照被 revision 挡掉时手动修正显示）。
-    function settlePending(tag) {
-        if (tag === undefined || tag === null) return null;
-        const rec = pendingOps.get(tag);
-        if (!rec) return null;
-        pendingOps.delete(tag);
-        return [rec.name];
-    }
-
-    // 本地先乐观更新（点击零延迟），随后由 op 的响应与 WS 快照校准。
-    // 在途期间显示值由 paint 的 pending 叠加机制维持，快点的连点不会再闪。
+    // 点击零延迟：先入队并本地生效，flush 负责批量提交与失败重发。
     function vote(name, operation) {
         if (!taskId) return;
-        const tag = 'v' + (++opSeq);
-        pendingOps.set(tag, { name: name, delta: operation === 'add' ? 1 : -1 });
-        return op(operation, { name: name }, tag).catch(function (e) {
-            pendingOps.delete(tag);
-            if (typeof showCustomAlert === 'function') showCustomAlert('保存失败：' + e.message);
-            // 失败后状态不明：丢弃全部在途增量，以服务器为准整刷一次
-            clearPending();
-            return refreshCurrent(true).catch(function () {});
-        });
+        if (outbox.length >= MAX_OUTBOX) {
+            // 极端堆积（长时间离网）时不能悄悄丢掉队首：序号会断层，
+            // 后续操作必然被判「不连续」。整队作废并以云端为准重新对齐。
+            outbox = [];
+            persistOutbox();
+            if (typeof showCustomAlert === 'function') {
+                showCustomAlert('离线操作过多，已以云端数据重新对齐');
+            }
+            refreshCurrent(true).catch(function () {});
+            return;
+        }
+        const seq = nextSeq();
+        outbox.push({ seq: seq, op: operation === 'sub' ? 'sub' : 'add', name: name });
+        persistOutbox();
+        repaintVotes([name]);
+        flush();
     }
+
     function resetVotes() {
         if (!taskId) return;
-        clearPending();        // reset 是权威全量操作，未确认的 add/sub 一并作废
-        return op('reset').catch(function (e) {
-            if (typeof showCustomAlert === 'function') showCustomAlert('保存失败：' + e.message);
+        outbox = [];               // 清空是绝对操作，未确认的加减一并作废
+        persistOutbox();
+        const seq = nextSeq();
+        return op('reset', null, seq).catch(function (e) {
+            if (typeof showCustomAlert === 'function') {
+                showCustomAlert('保存失败：' + (e && e.message ? e.message : '网络异常'));
+            }
+            outbox = [];
+            persistOutbox();
             return refreshCurrent(true).catch(function () {});
         });
     }
+
     function setNames(names) {
         if (!taskId) return Promise.reject(new Error('当前没有打开的计票任务'));
-        clearPending();        // 改名单会重置票数，在途增量同样作废
-        return op('set_names', { names: names });
+        outbox = [];               // 改名单会重置票数，在途增量同样作废
+        persistOutbox();
+        const seq = nextSeq();
+        return op('set_names', { names: names }, seq).catch(function (e) {
+            outbox = [];
+            persistOutbox();
+            // 失败后以云端为准整刷，然后把错误抛给调用方（编辑名单弹窗要提示）
+            return refreshCurrent(true).catch(function () {}).then(function () { throw e; });
+        });
     }
 
     async function refreshCurrent(force) {
@@ -277,12 +405,121 @@ const CloudSync = (function () {
         return data.task;
     }
 
+    // ---------- 批量提交 ----------
+
+    function scheduleFlushRetry() {
+        if (retryTimer) return;
+        retryTimer = setTimeout(function () {
+            retryTimer = null;
+            retryDelay = Math.min(retryDelay * 2, 5000);
+            flush();
+        }, retryDelay);
+    }
+
+    function flush() {
+        if (!taskId || inFlight || !outbox.length) return;
+        const token = ++flushToken;
+        const sentTask = taskId;
+        const batch = outbox.slice(0, MAX_BATCH);
+        inFlight = true;
+
+        const body = {
+            ops: batch.map(function (o) { return { seq: o.seq, op: o.op, name: o.name }; }),
+            device_id: ensureDeviceId()
+        };
+        if (connId) body.conn_id = connId;
+
+        api('api/counter/tasks/' + taskId + '/ops', { method: 'POST', body: body })
+            .then(function (data) {
+                if (token !== flushToken || sentTask !== taskId) return;
+                inFlight = false;
+                retryDelay = 500;
+                settleBatch(batch, data || {});
+                if (outbox.length) flush();
+                else updateStatusAfterSettle();
+            })
+            .catch(function (e) {
+                if (token !== flushToken || sentTask !== taskId) return;
+                inFlight = false;
+                if (e && e.status >= 400 && e.status < 500) {
+                    // 序号分叉 / 姓名已不在名单 / 任务被删：重试没有意义，整刷对齐
+                    outbox = [];
+                    persistOutbox();
+                    if (e.status === 409 && typeof showCustomAlert === 'function') {
+                        showCustomAlert('同步序号异常，已重新对齐云端数据');
+                    }
+                    refreshCurrent(true).catch(function () {});
+                    return;
+                }
+                setSyncStatus('有 ' + outbox.length + ' 条操作待同步，正在重试…', 'warn');
+                scheduleFlushRetry();
+            });
+    }
+
+    // 提交成功：销账 + 按 revision 把权威结果并入本地
+    function settleBatch(batch, data) {
+        const sent = {};
+        batch.forEach(function (o) { sent[o.seq] = true; });
+        const before = outbox.length;
+        outbox = outbox.filter(function (o) { return !sent[o.seq]; });
+        if (outbox.length !== before) persistOutbox();
+
+        const acks = Array.isArray(data.ops) ? data.ops : [];
+        const from = Number(data.from_revision) || 0;
+        const to = Number(data.revision) || 0;
+
+        if (data.task) {
+            // reset / set_names：整份快照是权威
+            acceptTask(data.task, false);
+            repaintVotes();
+            return;
+        }
+
+        if (from && from === revision + 1) {
+            acks.forEach(function (ack) {
+                if (!ack || ack.duplicate) return;
+                if (typeof ack.name === 'string' && typeof ack.count === 'number') {
+                    serverVotes[ack.name] = ack.count;
+                }
+            });
+            revision = to;
+            if (typeof data.total_votes === 'number') serverTotal = data.total_votes;
+            repaintVotes(acks.map(function (a) { return a && a.name; }).filter(Boolean));
+        } else if (!from) {
+            // 整批都是重发：票数早已落库，用回执里的当前票数校准显示
+            if (to === revision) {
+                acks.forEach(function (ack) {
+                    if (ack && typeof ack.name === 'string' &&
+                            typeof ack.count === 'number') {
+                        serverVotes[ack.name] = ack.count;
+                    }
+                });
+                if (typeof data.total_votes === 'number') serverTotal = data.total_votes;
+                repaintVotes();
+            } else if (to > revision) {
+                requestState();
+            }
+        } else if (from > revision + 1) {
+            // 本机落后于云端：补一次整份快照
+            requestState();
+        }
+        // from <= revision：本机已经更新过，忽略回执里的值，销账即可
+    }
+
     // ---------- WebSocket ----------
 
     function send(payload) {
         if (socket && socket.readyState === WebSocket.OPEN) {
             try { socket.send(JSON.stringify(payload)); } catch (e) { /* 忽略 */ }
         }
+    }
+
+    function requestState() {
+        send({ type: 'state_request' });
+    }
+
+    function sendDevice() {
+        send({ type: 'device', device_id: ensureDeviceId(), proto: 2 });
     }
 
     function stopPing() {
@@ -306,6 +543,8 @@ const CloudSync = (function () {
 
     function connect(nextTaskId, isReconnect) {
         const id = (nextTaskId === undefined) ? taskId : nextTaskId;
+        const nextId = id || null;
+        const switching = nextId !== taskId;
         closedByUs = false;
         if (!isReconnect) {
             if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -314,7 +553,29 @@ const CloudSync = (function () {
                 try { socket.onclose = null; socket.close(); } catch (e) { /* 忽略 */ }
             }
         }
-        taskId = id || null;
+        if (switching) {
+            // 换任务 / 首次进入：失效旧的提交请求，按任务恢复序号与待发队列
+            flushToken += 1;
+            inFlight = false;
+            connId = null;
+            if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+            retryDelay = 500;
+            outbox = [];
+        }
+        taskId = nextId;
+        ensureDeviceId();
+        if (switching) {
+            if (taskId) {
+                loadSeq();
+                loadOutbox();
+                if (outbox.length) {
+                    repaintVotes();
+                    flush();
+                }
+            } else {
+                seqCounter = 0;
+            }
+        }
 
         let ws;
         try { ws = new WebSocket(wsUrl(taskId)); }
@@ -328,8 +589,11 @@ const CloudSync = (function () {
         ws.onopen = function () {
             dropFails = 0;
             setSyncStatus('实时同步已连接', 'ok');
+            // 先声明协议版本与设备标识，再要快照（服务端会回带 device_seq）
+            sendDevice();
             send({ type: taskId ? 'state_request' : 'tasks_request' });
             startPing();
+            if (outbox.length) flush();
         };
         ws.onmessage = function (event) {
             let msg;
@@ -348,6 +612,14 @@ const CloudSync = (function () {
                 case 'state':
                     if (taskId && msg.task && Number(msg.task.id) === Number(taskId)) {
                         acceptTask(msg.task, false);
+                        if (typeof msg.device_seq === 'number') {
+                            dropAcked(msg.device_seq, msg.device_revision);
+                        }
+                    }
+                    break;
+                case 'ops':
+                    if (taskId && Number(msg.task_id) === Number(taskId)) {
+                        applyOps(msg);
                     }
                     break;
                 case 'votes_changed':
@@ -382,23 +654,53 @@ const CloudSync = (function () {
         ws.onerror = function () { /* onclose 会负责重连 */ };
     }
 
+    // 其它设备的增量：revision 正好接上才应用，接不上就补快照
+    function applyOps(msg) {
+        const from = Number(msg.from_revision) || 0;
+        const to = Number(msg.revision) || 0;
+        if (!from || !to) return;
+        if (from <= revision) return;                 // 旧消息，已包含
+        if (from > revision + 1) {                    // 中间漏了帧
+            requestState();
+            return;
+        }
+        const list = Array.isArray(msg.ops) ? msg.ops : [];
+        const touched = [];
+        list.forEach(function (item) {
+            if (!item || typeof item.name !== 'string') return;
+            if (typeof item.count === 'number') {
+                serverVotes[item.name] = item.count;
+                touched.push(item.name);
+            } else if (typeof item.delta === 'number') {
+                serverVotes[item.name] = (serverVotes[item.name] || 0) + item.delta;
+                touched.push(item.name);
+            }
+        });
+        if (typeof msg.total_votes === 'number') serverTotal = msg.total_votes;
+        revision = to;
+        repaintVotes(touched);
+    }
+
     function disconnect() {
         closedByUs = true;
         stopPing();
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        flushToken += 1;
+        inFlight = false;
         if (socket) {
             try { socket.onclose = null; socket.close(); } catch (e) { /* 忽略 */ }
             socket = null;
         }
         taskId = null;
         connId = null;
-        clearPending();
+        outbox = [];
     }
 
     function resetRevision(next) {
         revision = Number(next) || 0;
         namesSignature = '';
-        clearPending();        // 换任务：在途增量属于旧任务，全部作废
+        // 换任务时的队列与序号在 connect() 里按新任务恢复，这里不动
     }
 
     return {
@@ -411,16 +713,23 @@ const CloudSync = (function () {
         connect: connect, disconnect: disconnect,
         acceptTask: acceptTask, paint: paint,
         resetRevision: resetRevision, setSyncStatus: setSyncStatus,
+        flush: flush,
         get taskId() { return taskId; }
     };
 })();
 
-// 页面重新可见时补一次校准：后台标签页可能错过推送
+// 页面重新可见时补一次校准：后台标签页可能错过推送，未确认的操作也顺手重发
 document.addEventListener('visibilitychange', function () {
     if (document.visibilityState !== 'visible') return;
     if (CloudSync.taskId) {
+        CloudSync.flush();
         CloudSync.refreshCurrent(true).catch(function () {});
     } else if (typeof refreshTaskList === 'function') {
         refreshTaskList();
     }
+});
+
+// 网络恢复：立刻把积压的操作发出去，不等退避定时器
+window.addEventListener('online', function () {
+    if (CloudSync.taskId) CloudSync.flush();
 });

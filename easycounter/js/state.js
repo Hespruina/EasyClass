@@ -13,6 +13,7 @@ let appState = {
 // 当前打开的计票任务 id；null = 停在任务列表页（键盘快捷键 / 写操作都要判它）
 let currentTaskId = null;
 let activeTouches = new Map();
+let lastTouchTime = -Infinity; // 最近一次真实触摸时间，用于屏蔽触摸后浏览器补发的合成鼠标事件
 let lastRankOrder = [];
 let rankItemMap = new Map();
 // DOM 元素

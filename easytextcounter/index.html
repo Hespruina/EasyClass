@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>易字数 EasyTextCounter - 手写字数识别，罚抄数字数神器</title>
+<link rel="icon" href="favicon.ico" type="image/x-icon">
+<meta name="description" content="易字数：拍照或上传手写文稿，自动框出每个汉字与阿拉伯数字并给出总字数。纸张需摆正，只识别手写体，印刷体内容会被忽略。免费在线使用，登录后自动保存识别历史。">
+<meta name="keywords" content="易字数,EasyTextCounter,手写字数统计,罚抄数字数,字数识别,字数统计,手写识别,拍照数数字,在线字数统计,教学工具">
+<meta name="author" content="易字数 EasyTextCounter">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#23242a">
+<link rel="canonical" href="https://easyclass.zhrhello.top/easytextcounter/">
+
+<!-- Structured Data -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "易字数 EasyTextCounter",
+  "description": "拍照或上传手写文稿，自动识别每个汉字与阿拉伯数字并返回红框位置与总字数（纸张需摆正，印刷体内容会被忽略）",
+  "applicationCategory": "EducationalApplication",
+  "operatingSystem": "Any",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "CNY"
+  },
+  "inLanguage": "zh-CN"
+}
+</script>
+
+<script type="text/javascript">
+    (function(c,l,a,r,i,t,y){
+        c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+        t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+        y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    })(window, document, "clarity", "script", "y9dascui0p");
+</script>
+
+<script>
+(function () {
+    try {
+        var light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+    } catch (e) { /* 保持默认深色 */ }
+})();
+</script>
+
+<link rel="stylesheet" href="css/variables.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/components.css">
+<link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+
+<header class="app-header">
+    <div class="header-inner">
+        <div class="header-left">
+            <a href="/" class="home-link">← 工具列表</a>
+            <a href="./" class="brand" aria-label="易字数首页">
+                <img src="logo.png" alt="" class="brand-logo">
+                <span class="brand-text">
+                    <strong>易字数</strong>
+                    <small>EasyTextCounter</small>
+                </span>
+            </a>
+        </div>
+        <div class="header-right">
+            <button type="button" class="btn btn-ghost" id="historyBtn" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 3-6.7"></path>
+                    <path d="M3 4v5h5"></path>
+                    <path d="M12 7v5l3 2"></path>
+                </svg>
+                <span>历史记录</span>
+            </button>
+        </div>
+    </div>
+</header>
+
+<main class="app-main">
+
+    <!-- ================= 首屏：取图 ================= -->
+    <section class="capture-view" id="captureView">
+        <div class="hero">
+            <h1>拍一张，<span class="accent">就知道多少字</span></h1>
+            <p class="hero-desc">罚抄、手写作业都可以。纸张要摆正，只识别手写体，印刷体内容会被忽略。</p>
+        </div>
+
+        <div class="capture-card">
+            <div class="capture-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"></path>
+                    <circle cx="12" cy="13" r="3.4"></circle>
+                </svg>
+            </div>
+            <div class="capture-actions">
+                <button type="button" class="btn btn-primary btn-lg" id="pickBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 16V4"></path>
+                        <path d="m7 9 5-5 5 5"></path>
+                        <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path>
+                    </svg>
+                    拍照 / 上传
+                </button>
+                <button type="button" class="btn btn-secondary btn-lg" id="cameraBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"></path>
+                        <circle cx="12" cy="13" r="3.4"></circle>
+                    </svg>
+                    打开摄像头
+                </button>
+            </div>
+            <input type="file" id="fileInput" accept="image/*" hidden>
+            <p class="capture-hint">支持 JPG / PNG / WebP · 纸张摆正、整页拍全、光线均匀</p>
+        </div>
+
+        <ul class="feature-row">
+            <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>
+                <span>纸张必须摆正，斜着拍会漏字</span>
+            </li>
+            <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>
+                <span>只识别手写体，印刷体内容忽略</span>
+            </li>
+            <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>
+                <span>只数汉字与阿拉伯数字，标点、字母不计</span>
+            </li>
+            <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>
+                <span>原图不落盘，登录后只存历史缩略图</span>
+            </li>
+        </ul>
+    </section>
+
+    <!-- ================= 二次编辑：方向 + 裁剪 ================= -->
+    <section class="orient-view" id="orientView" hidden>
+        <div class="orient-head">
+            <h2>确认图片</h2>
+            <p id="orientHint">请确认文字是正的，方向不对可以旋转</p>
+        </div>
+
+        <div class="orient-stage">
+            <div class="orient-preview" id="orientPreview">
+                <canvas id="orientCanvas" class="orient-canvas" aria-label="图片预览"></canvas>
+                <canvas id="cropCanvas" class="crop-canvas" aria-hidden="true" hidden></canvas>
+            </div>
+        </div>
+
+        <div class="orient-actions" id="orientActions">
+            <div class="orient-tools">
+                <button type="button" class="btn btn-secondary" id="orientRotateLeft" aria-label="向左转 90 度">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M1 4v6h6"></path>
+                        <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                    </svg>
+                    左转
+                </button>
+                <button type="button" class="btn btn-secondary" id="orientRotateRight" aria-label="向右转 90 度">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M23 4v6h-6"></path>
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    </svg>
+                    右转
+                </button>
+                <button type="button" class="btn btn-secondary" id="orientCrop" aria-label="裁剪">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M6.13 1 6 16a2 2 0 0 0 2 2h15"></path>
+                        <path d="M1 6.13 16 6a2 2 0 0 1 2 2v15"></path>
+                    </svg>
+                    裁剪
+                </button>
+            </div>
+            <div class="orient-submit">
+                <button type="button" class="btn btn-ghost" id="orientRetake">重新拍摄</button>
+                <button type="button" class="btn btn-primary btn-lg" id="orientScan">扫描</button>
+            </div>
+        </div>
+
+        <div class="crop-actions" id="cropActions" hidden>
+            <button type="button" class="btn btn-ghost" id="cropCancel">取消</button>
+            <button type="button" class="btn btn-primary" id="cropConfirm">完成</button>
+        </div>
+
+        <p class="orient-tip">扫描前请确认文字方向正确；纸张拍歪了会漏字，建议重拍或裁掉多余部分。</p>
+    </section>
+
+    <!-- ================= 结果页 ================= -->
+    <section class="result-view" id="resultView" hidden>
+        <div class="result-toolbar">
+            <button type="button" class="btn btn-ghost" id="backBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"></path><path d="m11 18-6-6 6-6"></path></svg>
+                换一张
+            </button>
+            <div class="result-status" id="resultStatus">准备识别</div>
+            <button type="button" class="btn btn-ghost" id="fullscreenBtn" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 9V4h5"></path><path d="M20 9V4h-5"></path>
+                    <path d="M4 15v5h5"></path><path d="M20 15v5h-5"></path>
+                </svg>
+                全屏查看
+            </button>
+        </div>
+
+        <div class="result-body">
+            <div class="stage" id="stage">
+                <div class="canvas-wrap" id="canvasWrap">
+                    <img id="resultImage" alt="待识别的原图">
+                    <canvas id="boxCanvas"></canvas>
+                </div>
+
+                <div class="stage-state" id="stageLoading">
+                    <div class="stage-state-inner">
+                        <div class="spinner" aria-hidden="true"></div>
+                        <strong>正在识别…</strong>
+                        <p>整页约 10–30 秒，请不要关闭页面</p>
+                    </div>
+                </div>
+
+                <div class="stage-state stage-error" id="stageError" hidden>
+                    <div class="stage-state-inner">
+                        <strong id="stageErrorTitle">识别失败</strong>
+                        <p id="stageErrorText">请检查网络后重试</p>
+                        <button type="button" class="btn btn-primary" id="stageRetryBtn">重试</button>
+                    </div>
+                </div>
+            </div>
+
+            <aside class="result-panel">
+                <div class="count-block">
+                    <span class="count-label">总字数</span>
+                    <div class="count-value" aria-live="polite" aria-atomic="true">
+                        <span id="countNumber">—</span>
+                        <span class="count-unit">字</span>
+                    </div>
+                    <p class="count-meta" id="countMeta">正在识别…</p>
+                </div>
+
+                <div class="panel-section">
+                    <div class="section-head">
+                        <span>灵敏度</span>
+                        <span id="sensitivityHint">标准 · 0.25</span>
+                    </div>
+                    <div class="segmented" role="group" aria-label="识别灵敏度">
+                        <button type="button" data-sensitivity="loose">宽松</button>
+                        <button type="button" data-sensitivity="standard" class="is-active">标准</button>
+                        <button type="button" data-sensitivity="strict">严格</button>
+                    </div>
+                    <p class="section-desc">标准适合大多数手写页；严格减少误框，宽松减少漏字。</p>
+                </div>
+
+                <div class="panel-section">
+                    <p class="save-hint" id="saveHint">登录后可自动保存历史</p>
+                </div>
+
+                <div class="panel-actions">
+                    <button type="button" class="btn btn-secondary" id="retryBtn">重新识别</button>
+                </div>
+            </aside>
+        </div>
+    </section>
+</main>
+
+<footer class="app-footer">
+    <span>EasyClass · 易字数</span>
+    <span>图片仅用于本次识别，原图不落盘；登录后只保存缩略图与字数。</span>
+</footer>
+
+<!-- ================= 历史抽屉 ================= -->
+<div class="drawer-mask" id="historyMask" hidden></div>
+<aside class="drawer" id="historyDrawer" role="dialog" aria-modal="true" aria-labelledby="historyTitle" aria-hidden="true" hidden>
+    <header class="drawer-head">
+        <div>
+            <h2 id="historyTitle">识别历史</h2>
+            <p>最近 50 条 · 仅登录账号保存</p>
+        </div>
+        <button type="button" class="btn btn-icon" id="historyClose" aria-label="关闭历史记录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+        </button>
+    </header>
+    <div class="drawer-body" id="historyBody"></div>
+    <footer class="drawer-foot" id="historyFoot">历史记录与账号绑定，换设备登录后同样可见。</footer>
+</aside>
+
+<!-- ================= 摄像头 ================= -->
+<div class="modal" id="cameraModal" hidden>
+    <div class="modal-card camera-card" role="dialog" aria-modal="true" aria-labelledby="cameraTitle">
+        <header class="modal-head">
+            <span id="cameraTitle">摄像头拍照</span>
+            <button type="button" class="btn btn-icon" id="cameraClose" aria-label="关闭摄像头">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+            </button>
+        </header>
+        <div class="camera-stage">
+            <video id="cameraVideo" playsinline muted autoplay></video>
+            <div class="camera-placeholder" id="cameraPlaceholder">
+                <div class="spinner" aria-hidden="true"></div>
+                <span>正在打开摄像头…</span>
+            </div>
+        </div>
+        <div class="camera-actions">
+            <button type="button" class="btn btn-ghost" id="cameraSwitch">切换摄像头</button>
+            <button type="button" class="shutter" id="cameraShutter" aria-label="拍照" disabled></button>
+            <button type="button" class="btn btn-ghost" id="cameraCancel">关闭</button>
+        </div>
+        <p class="camera-hint" id="cameraHint" hidden></p>
+    </div>
+</div>
+
+<!-- ================= 全屏红框预览 ================= -->
+<div class="modal" id="viewerModal" hidden>
+    <div class="modal-card viewer-card" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+        <header class="modal-head">
+            <span id="viewerTitle">红框预览</span>
+            <button type="button" class="btn btn-icon" id="viewerClose" aria-label="关闭预览">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+            </button>
+        </header>
+        <div class="viewer-stage" id="viewerStage">
+            <div class="viewer-canvas-wrap" id="viewerWrap">
+                <img id="viewerImage" alt="红框预览">
+                <canvas id="viewerCanvas"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ================= 删除确认 ================= -->
+<div class="modal" id="confirmModal" hidden>
+    <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+        <h3 id="confirmTitle">删除这条记录？</h3>
+        <p id="confirmText">删除后无法恢复。</p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" id="confirmCancel">取消</button>
+            <button type="button" class="btn btn-danger" id="confirmOk">删除</button>
+        </div>
+    </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="js/api.js" defer></script>
+<script src="js/overlay.js" defer></script>
+<script src="js/camera.js" defer></script>
+<script src="js/orientation.js" defer></script>
+<script src="js/history.js" defer></script>
+<script src="js/main.js" defer></script>
+</body>
+</html>

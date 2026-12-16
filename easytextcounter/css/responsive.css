@@ -1,0 +1,239 @@
+@media (max-width: 1020px) {
+  .result-body {
+    grid-template-columns: minmax(0, 1fr) 286px;
+  }
+
+  .count-value {
+    font-size: 50px;
+  }
+}
+
+@media (max-width: 860px) {
+  .app-main {
+    padding: 24px 16px 40px;
+  }
+
+  .header-inner {
+    padding: 0 16px;
+  }
+
+  .result-body {
+    grid-template-columns: 1fr;
+  }
+
+  .stage {
+    min-height: 320px;
+  }
+
+  .canvas-wrap img {
+    max-height: 62vh;
+  }
+
+  .result-panel {
+    gap: 14px;
+  }
+
+  .count-value {
+    font-size: 46px;
+  }
+
+  .panel-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  /* 触屏命中区不小于 44px */
+  .btn {
+    min-height: 44px;
+  }
+
+  .btn-icon,
+  .history-del {
+    width: 44px;
+    height: 44px;
+  }
+
+  .segmented button {
+    min-height: 44px;
+  }
+
+  .history-item {
+    grid-template-columns: 62px minmax(0, 1fr) 44px;
+  }
+
+  .header-left {
+    gap: 10px;
+  }
+
+  .header-right {
+    gap: 8px;
+  }
+
+  .home-link {
+    font-size: 12px;
+  }
+
+  .brand-text small {
+    display: none;
+  }
+
+  .capture-card {
+    padding: 30px 18px 24px;
+  }
+
+  .capture-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .capture-actions .btn {
+    width: 100%;
+  }
+
+  .feature-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .hero {
+    margin-bottom: 20px;
+  }
+
+  .hero h1 {
+    font-size: 27px;
+  }
+
+  .hero-desc {
+    font-size: 13.5px;
+  }
+
+  .stage {
+    padding: 10px;
+    min-height: 260px;
+  }
+
+  .canvas-wrap img {
+    max-height: 56vh;
+  }
+
+  .result-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .result-status {
+    order: 3;
+    flex-basis: 100%;
+    text-align: left;
+  }
+
+  .drawer {
+    width: 100%;
+    max-width: 100%;
+    border-left: 0;
+  }
+
+  .camera-stage {
+    aspect-ratio: 3 / 4;
+    max-height: 58vh;
+  }
+
+  .orient-stage {
+    min-height: 240px;
+    padding: 8px;
+  }
+
+  .orient-canvas {
+    max-height: 48vh;
+  }
+
+  .orient-head h2 {
+    font-size: 18px;
+  }
+
+  .orient-actions,
+  .orient-tools,
+  .orient-submit,
+  .crop-actions {
+    display: grid;
+    gap: 10px;
+  }
+
+  .orient-tools {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .orient-submit,
+  .crop-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .orient-submit .btn,
+  .orient-tools .btn,
+  .crop-actions .btn {
+    width: 100%;
+  }
+
+  .camera-actions {
+    padding: 12px 14px;
+  }
+
+  .shutter {
+    width: 56px;
+    height: 56px;
+  }
+
+  .shutter::after {
+    width: 40px;
+    height: 40px;
+    margin: 4px auto;
+  }
+
+  .app-footer {
+    padding: 16px 16px 26px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .modal {
+    padding: 10px;
+  }
+
+  .viewer-stage {
+    padding: 10px;
+  }
+
+  .viewer-canvas-wrap img {
+    max-height: calc(92vh - 90px);
+  }
+}
+
+@media (max-width: 420px) {
+  .brand-text strong {
+    font-size: 15px;
+  }
+
+  .header-inner {
+    padding: 0 12px;
+  }
+
+  .app-main {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .count-value {
+    font-size: 42px;
+  }
+
+  .history-item {
+    grid-template-columns: 54px minmax(0, 1fr) 44px;
+    gap: 10px;
+  }
+
+  .history-thumb {
+    width: 54px;
+    height: 54px;
+  }
+}

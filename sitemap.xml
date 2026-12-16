@@ -64,4 +64,12 @@
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
+
+  <!-- 易字数 (EasyTextCounter) -->
+  <url>
+    <loc>https://easyclass.zhrhello.top/easytextcounter/</loc>
+    <lastmod>2026-12-13</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
 </urlset>

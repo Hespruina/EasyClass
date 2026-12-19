@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>合并游客数据 - EasyCore</title>
+    <link rel="icon" href="/easycore/favicon.ico" type="image/x-icon">
+    <meta name="author" content="Hespruina">
+    <link rel="preconnect" href="https://google-fonts.mirrors.sjtug.sjtu.edu.cn">
+    <link rel="preconnect" href="https://fonts-gstatic-com.mirror.zhrhello.top" crossorigin>
+    <link href="https://google-fonts.mirrors.sjtug.sjtu.edu.cn/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+    <script type="text/javascript">
+    (function(c,l,a,r,i,t,y){
+        c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+        t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+        y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    })(window, document, "clarity", "script", "y9dascui0p");
+</script>
+    <style>
+        /* ============================================================
+           EasyCore 设计令牌（唯一样式真源，逐页内联复制）
+           ============================================================ */
+        :root {
+            --bg: #0f1419;
+            --surface: #161d24;
+            --surface-2: #1c242d;
+            --surface-3: #232e39;
+            --border: #29333e;
+            --border-strong: #3b4854;
+            --text: #e7edf3;
+            --text-muted: #93a1b0;
+            --text-faint: #6b7885;
+            --accent: #45f3ff;
+            --accent-ink: #062329;
+            --accent-tint: rgba(69, 243, 255, .10);
+            --accent-line: rgba(69, 243, 255, .42);
+            --warning: #d9a441;
+            --warning-tint: rgba(217, 164, 65, .10);
+            --success: #46b17b;
+            --success-tint: rgba(70, 177, 123, .12);
+            --danger: #e5655f;
+            --danger-tint: rgba(229, 101, 95, .10);
+            --radius-sm: 7px;
+            --radius: 10px;
+            --radius-lg: 14px;
+            --shadow: 0 16px 40px rgba(0, 0, 0, .5);
+            --ease: cubic-bezier(.16, 1, .3, 1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: 'Noto Sans SC', -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+            font-size: 14px;
+            line-height: 1.6;
+            background-color: var(--bg);
+            background-image: radial-gradient(880px 420px at 50% -12%, rgba(69, 243, 255, .055), transparent 70%);
+            background-attachment: fixed;
+            background-repeat: no-repeat;
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            padding: 44px 20px;
+            overflow-x: hidden;
+        }
+
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        .container { width: 100%; max-width: 720px; }
+
+        .page-title {
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: -.01em;
+            margin-bottom: 8px;
+        }
+        .page-desc {
+            color: var(--text-muted);
+            font-size: .875rem;
+            line-height: 1.7;
+            margin-bottom: 26px;
+            max-width: 56ch;
+        }
+
+        /* ---------------- 分区块 ---------------- */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 22px;
+            margin-bottom: 16px;
+        }
+        .card h2 {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            font-size: .9375rem;
+            font-weight: 600;
+            color: var(--text);
+            margin-bottom: 16px;
+        }
+        .card h2 svg { width: 18px; height: 18px; fill: var(--accent); flex-shrink: 0; }
+
+        /* ---------------- 汇总数字 ---------------- */
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+            gap: 10px;
+        }
+        .summary-item {
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 14px 10px;
+            text-align: center;
+        }
+        .summary-item .num {
+            font-size: 1.5rem;
+            font-weight: 700;
+            line-height: 1.2;
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+        .summary-item .label { color: var(--text-muted); font-size: .75rem; margin-top: 3px; }
+
+        /* ---------------- 冲突名单 ---------------- */
+        .conflict-card {
+            background: var(--warning-tint);
+            border: 1px solid rgba(217, 164, 65, .34);
+            border-radius: var(--radius);
+            padding: 16px;
+            margin-bottom: 12px;
+        }
+        .conflict-card:last-child { margin-bottom: 0; }
+        .conflict-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+        .conflict-name { font-weight: 600; font-size: .9375rem; word-break: break-all; }
+        .conflict-counts { color: var(--text-muted); font-size: .8125rem; }
+        .conflict-counts b { color: var(--warning); font-weight: 600; }
+
+        .strategy-list { display: flex; flex-direction: column; gap: 7px; }
+        .strategy-option {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 11px 13px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            transition: border-color .15s var(--ease), background-color .15s var(--ease);
+        }
+        .strategy-option:hover { border-color: var(--border-strong); }
+        .strategy-option.selected {
+            border-color: var(--accent-line);
+            background: var(--accent-tint);
+        }
+        .strategy-option input {
+            margin-top: 4px;
+            flex-shrink: 0;
+            accent-color: var(--accent);
+            cursor: pointer;
+        }
+        .strategy-title { font-weight: 600; font-size: .875rem; }
+        .strategy-desc { font-size: .8125rem; color: var(--text-muted); margin-top: 2px; }
+
+        /* ---------------- 自动迁移行 ---------------- */
+        .auto-list-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 13px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            margin-bottom: 7px;
+        }
+        .auto-list-row:last-child { margin-bottom: 0; }
+        .auto-list-name { font-size: .875rem; word-break: break-all; }
+        .auto-badge {
+            flex-shrink: 0;
+            padding: 2px 9px;
+            border: 1px solid rgba(70, 177, 123, .4);
+            border-radius: 999px;
+            background: var(--success-tint);
+            color: var(--success);
+            font-size: .75rem;
+            white-space: nowrap;
+        }
+
+        .notice { color: var(--text-muted); font-size: .8125rem; line-height: 1.8; }
+        .notice b { color: var(--text); font-weight: 600; }
+
+        /* ---------------- 操作区 ---------------- */
+        .actions { display: flex; gap: 12px; margin-top: 20px; }
+        .btn {
+            flex: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 12px 22px;
+            border-radius: var(--radius-sm);
+            border: 1px solid transparent;
+            font-family: inherit;
+            font-size: .9375rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease);
+        }
+        .btn svg { width: 17px; height: 17px; fill: currentColor; flex-shrink: 0; }
+        .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+        .btn-primary:hover { background: #74f6ff; border-color: #74f6ff; }
+        .btn-danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+        .btn-danger:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+        .btn-secondary { background: transparent; border-color: var(--border-strong); color: var(--text); }
+        .btn-secondary:hover { background: var(--surface-3); }
+        .btn:disabled { opacity: .5; cursor: not-allowed; }
+        /* 按钮加载态（教材 09.1）：spinner + 文案，期间禁点置灰 */
+        .btn-spinner {
+            display: inline-block; width: 14px; height: 14px; flex-shrink: 0;
+            border: 2px solid currentColor; border-top-color: transparent;
+            border-radius: 50%; animation: spin .7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .btn.btn-loading { pointer-events: none; opacity: .72; }
+
+        /* ---------------- 加载 / 空状态 ---------------- */
+        .loading-state { text-align: center; padding: 56px 20px; color: var(--text-muted); font-size: .875rem; }
+        .loading-spinner {
+            width: 26px; height: 26px;
+            margin: 0 auto 14px;
+            border: 2px solid var(--border-strong);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin .7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .empty-state { text-align: center; padding: 40px 18px; }
+        .empty-state .icon {
+            width: 52px; height: 52px;
+            margin: 0 auto 16px;
+            border-radius: 50%;
+            background: var(--success-tint);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .empty-state .icon svg { width: 24px; height: 24px; fill: var(--success); }
+        .empty-state h3 { font-size: 1.0625rem; font-weight: 600; margin-bottom: 8px; }
+        .empty-state p { color: var(--text-muted); font-size: .875rem; margin-bottom: 22px; }
+        .empty-state .btn { flex: none; }
+
+        @media (max-width: 600px) {
+            body { padding: 26px 14px; }
+            .actions { flex-direction: column; }
+            .card { padding: 18px; }
+        }
+
+        /* ============================================================
+           动效层：入场序列 + 交互反馈
+           原则：动效只表达层级与因果，不做常驻循环装饰；
+                 reduced-motion 下全部关闭。
+           ============================================================ */
+        @keyframes riseIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+        @keyframes popIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+
+        .page-title { animation: riseIn .46s var(--ease) backwards; }
+        .page-desc { animation: riseIn .46s var(--ease) .06s backwards; }
+
+        /* 分区块依次浮现（JS 重渲染时会重播，作为「数据已就绪」的信号） */
+        #mainContent > .card:nth-child(1) { animation: riseIn .44s var(--ease) .12s backwards; }
+        #mainContent > .card:nth-child(2) { animation: riseIn .44s var(--ease) .18s backwards; }
+        #mainContent > .card:nth-child(3) { animation: riseIn .44s var(--ease) .24s backwards; }
+        #mainContent > .card:nth-child(4) { animation: riseIn .44s var(--ease) .3s backwards; }
+        #mainContent > .card:nth-child(n+5) { animation: riseIn .44s var(--ease) .36s backwards; }
+
+        /* 汇总数字格：逐个弹出 */
+        .summary-item { animation: popIn .36s var(--ease) backwards; }
+        .summary-item:nth-child(1) { animation-delay: .22s; }
+        .summary-item:nth-child(2) { animation-delay: .255s; }
+        .summary-item:nth-child(3) { animation-delay: .29s; }
+        .summary-item:nth-child(4) { animation-delay: .325s; }
+        .summary-item:nth-child(5) { animation-delay: .36s; }
+        .summary-item:nth-child(n+6) { animation-delay: .4s; }
+
+        /* 冲突块与自动迁移行 */
+        .conflict-card { animation: riseIn .42s var(--ease) backwards; }
+        .conflict-card:nth-child(2) { animation-delay: .04s; }
+        .conflict-card:nth-child(3) { animation-delay: .1s; }
+        .conflict-card:nth-child(4) { animation-delay: .16s; }
+        .conflict-card:nth-child(n+5) { animation-delay: .22s; }
+
+        .auto-list-row { animation: riseIn .4s var(--ease) backwards; }
+        .auto-list-row:nth-child(3) { animation-delay: .04s; }
+        .auto-list-row:nth-child(4) { animation-delay: .1s; }
+        .auto-list-row:nth-child(5) { animation-delay: .16s; }
+        .auto-list-row:nth-child(n+6) { animation-delay: .22s; }
+
+        /* 策略选项：悬停轻微右移，选中态本身已有颜色过渡 */
+        .strategy-option {
+            transition-property: border-color, background-color, transform;
+            transition-duration: .15s;
+            transition-timing-function: var(--ease);
+        }
+        .strategy-option:hover { transform: translateX(2px); }
+        .strategy-option:active { transform: translateX(2px) scale(.995); }
+
+        /* 按钮：按下有回应 */
+        .btn {
+            transition-property: background-color, border-color, color, transform;
+            transition-duration: .15s;
+            transition-timing-function: var(--ease);
+        }
+        .btn:active:not(:disabled) { transform: scale(.975); }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: .001ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .001ms !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="page-title">合并游客数据</h1>
+        <p class="page-desc">检测到您在游客模式下创建了数据。登录正式账号后，可把这些数据合并到当前账号；选择放弃将立即删除游客数据。</p>
+
+        <div id="mainContent">
+            <div class="card">
+                <div class="loading-state">
+                    <div class="loading-spinner"></div>
+                    <p>正在加载待合并数据...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const STRATEGIES = [
+            { key: 'keep_both', title: '共存（重命名）', desc: '两份名单都保留，游客版本重命名为「原名（游客）」' },
+            { key: 'keep_mine', title: '保留账号内版本', desc: '保留当前账号里的名单，游客版本将被丢弃' },
+            { key: 'keep_guest', title: '保留游客版本', desc: '用游客版本覆盖当前账号里的同名名单' },
+            { key: 'merge_all', title: '混合所有名字', desc: '两份名单的名字合并去重，账号内名字优先排列' },
+        ];
+        const DEFAULT_STRATEGY = 'keep_both';
+        let status = null;
+        let strategies = {};
+
+        async function fetchStatus() {
+            const res = await fetch('/easycore/api/merge/status', { credentials: 'include' });
+            if (res.status === 401) { window.location.href = '/easycore/login'; return; }
+            const data = await res.json();
+            if (!data.pending) { renderEmpty(); return; }
+            status = data;
+            renderMerge();
+        }
+
+        function renderEmpty() {
+            document.getElementById('mainContent').innerHTML = `
+                <div class="card">
+                    <div class="empty-state">
+                        <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg></div>
+                        <h3>没有待合并的游客数据</h3>
+                        <p>当前账号没有需要合并的游客数据，或数据已处理完毕。</p>
+                        <button class="btn btn-primary" onclick="location.href='/easycore/'">返回控制中心</button>
+                    </div>
+                </div>`;
+        }
+
+        function renderMerge() {
+            const { auto_lists = [], conflicts = [], seat_chart_count = 0, counter_task_count = 0, easy_task_count = 0, new_prefix_count = 0, blocked_prefix_count = 0, summary } = status;
+            const totalLists = (auto_lists.length + conflicts.length);
+            strategies = {};
+            conflicts.forEach(c => { strategies[c.guest_list_id] = DEFAULT_STRATEGY; });
+
+            let html = '';
+
+            // 汇总卡片
+            html += `<div class="card">
+                <h2><svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/></svg>待合并内容</h2>
+                <div class="summary-grid">
+                    <div class="summary-item"><div class="num">${totalLists}</div><div class="label">名单</div></div>
+                    <div class="summary-item"><div class="num">${summary ? (summary.item_count || 0) : '-'}</div><div class="label">名单名字</div></div>
+                    <div class="summary-item"><div class="num">${seat_chart_count}</div><div class="label">座位表</div></div>
+                    <div class="summary-item"><div class="num">${counter_task_count}</div><div class="label">计票任务</div></div>
+                    <div class="summary-item"><div class="num">${easy_task_count}</div><div class="label">学习任务</div></div>
+                    <div class="summary-item"><div class="num">${new_prefix_count}</div><div class="label">新增前缀</div></div>
+                    <div class="summary-item"><div class="num">${blocked_prefix_count}</div><div class="label">屏蔽默认前缀</div></div>
+                </div>
+            </div>`;
+
+            // 自动迁移部分
+            if (auto_lists.length > 0) {
+                html += `<div class="card">
+                    <h2><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>自动迁移（无冲突）</h2>
+                    <p class="notice" style="margin-bottom:12px;">以下名单在您的账号中不存在，将直接合并：</p>`;
+                auto_lists.forEach(a => {
+                    html += `<div class="auto-list-row">
+                        <span class="auto-list-name">${escapeHtml(a.name)}</span>
+                        <span class="auto-badge">${a.item_count} 人</span>
+                    </div>`;
+                });
+                html += `</div>`;
+            }
+
+            // 冲突名单逐条四选一
+            if (conflicts.length > 0) {
+                html += `<div class="card">
+                    <h2><svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>同名名单（请逐条选择处理方式）</h2>`;
+                conflicts.forEach(c => {
+                    html += `<div class="conflict-card">
+                        <div class="conflict-head">
+                            <span class="conflict-name">${escapeHtml(c.guest_list_name)}</span>
+                            <span class="conflict-counts">游客 <b>${c.guest_item_count}</b> 人 vs 账号内 <b>${c.target_item_count}</b> 人</span>
+                        </div>
+                        <div class="strategy-list">`;
+                    STRATEGIES.forEach(s => {
+                        const sel = (strategies[c.guest_list_id] === s.key);
+                        html += `<label class="strategy-option${sel ? ' selected' : ''}">
+                            <input type="radio" name="strategy_${c.guest_list_id}" value="${s.key}"${sel ? ' checked' : ''}
+                                onchange="selectStrategy(${c.guest_list_id}, '${s.key}', this)">
+                            <span>
+                                <div class="strategy-title">${s.title}</div>
+                                <div class="strategy-desc">${s.desc}</div>
+                            </span>
+                        </label>`;
+                    });
+                    html += `</div></div>`;
+                });
+                html += `</div>`;
+            }
+
+            // 前缀提示
+            html += `<div class="card">
+                <h2><svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>前缀数据</h2>
+                <p class="notice">
+                    自定义点名消息前缀 <b>${new_prefix_count}</b> 条（与现有前缀重复的自动跳过）与屏蔽设置 <b>${blocked_prefix_count}</b> 项将自动迁移。
+                </p>
+                ${seat_chart_count > 0 ? `<p class="notice">
+                    座位表 <b>${seat_chart_count}</b> 个将随其绑定的名单一起迁移；若某个名单选择了「保留账号内版本」，其座位表也会一并丢弃。
+                </p>` : ''}
+                ${counter_task_count > 0 ? `<p class="notice">
+                    计票任务 <b>${counter_task_count}</b> 个（含名单、票数与排名）将自动迁移到正式账号，重名任务会加「（游客）」后缀。
+                </p>` : ''}
+                ${easy_task_count > 0 ? `<p class="notice">
+                    学习任务 <b>${easy_task_count}</b> 个（含名单、进度与星级）将自动迁移到正式账号，重名任务会加「（游客）」后缀。
+                </p>` : ''}
+            </div>`;
+
+            // 操作按钮
+            html += `<div class="actions">
+                <button class="btn btn-danger" id="declineBtn">
+                    <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                    放弃游客数据
+                </button>
+                <button class="btn btn-primary" id="confirmBtn">
+                    <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+                    合并到当前账号
+                </button>
+            </div>`;
+
+            document.getElementById('mainContent').innerHTML = html;
+
+            document.getElementById('confirmBtn').addEventListener('click', () => submitMerge(true));
+            document.getElementById('declineBtn').addEventListener('click', () => submitMerge(false));
+        }
+
+        function selectStrategy(guestListId, key, input) {
+            strategies[guestListId] = key;
+            // 更新高亮
+            input.closest('.strategy-list').querySelectorAll('.strategy-option').forEach(opt => {
+                opt.classList.toggle('selected', opt.querySelector('input').checked);
+            });
+        }
+
+        async function submitMerge(merge) {
+            const confirmBtn = document.getElementById('confirmBtn');
+            const declineBtn = document.getElementById('declineBtn');
+            if (confirmBtn) confirmBtn.disabled = true;
+            if (declineBtn) declineBtn.disabled = true;
+
+            if (!merge && !confirm('放弃后游客数据将被立即删除且不可恢复，确定放弃吗？')) {
+                if (confirmBtn) confirmBtn.disabled = false;
+                if (declineBtn) declineBtn.disabled = false;
+                return;
+            }
+
+            // 被点的按钮换成 spinner + 文案（教材 09.1 加载态），另一颗保持置灰禁点
+            const activeBtn = merge ? confirmBtn : declineBtn;
+            const loadingText = merge ? '正在合并…' : '正在放弃…';
+            if (activeBtn) {
+                activeBtn.dataset.mergeLoadingHtml = activeBtn.innerHTML;
+                activeBtn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span>'
+                    + '<span>' + loadingText + '</span>';
+                activeBtn.classList.add('btn-loading');
+            }
+            const restoreBtns = () => {
+                if (activeBtn) {
+                    if (activeBtn.dataset.mergeLoadingHtml != null) activeBtn.innerHTML = activeBtn.dataset.mergeLoadingHtml;
+                    delete activeBtn.dataset.mergeLoadingHtml;
+                    activeBtn.classList.remove('btn-loading');
+                }
+                if (confirmBtn) confirmBtn.disabled = false;
+                if (declineBtn) declineBtn.disabled = false;
+            };
+
+            try {
+                const res = await fetch('/easycore/api/merge', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ merge, conflicts: strategies })
+                });
+                if (res.ok) {
+                    window.location.href = '/easycore/';
+                } else {
+                    const data = await res.json().catch(() => ({}));
+                    alert(data.error || '操作失败，请重试');
+                    restoreBtns();
+                }
+            } catch (e) {
+                alert('网络错误，请重试');
+                restoreBtns();
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text == null ? '' : String(text);
+            return div.innerHTML.replace(/'/g, '&#39;');
+        }
+
+        fetchStatus();
+    </script>
+</body>
+</html>

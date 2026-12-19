@@ -30,9 +30,8 @@ __pycache__/
 *.md
 !README.md
 
-EasyCore/
-
-# 新版后端构建目录（与上面 EasyCore/ 同等处理：只在本地存在，不入库）
-# 交付时整目录改名 easycore/ 放到服务器
-EasyCoreNew/
-easycore/
+# 忽略 EasyCore 下所有内容
+EasyCore/**
+# 但放行 public 目录及其内容
+!EasyCore/public/
+!EasyCore/public/**

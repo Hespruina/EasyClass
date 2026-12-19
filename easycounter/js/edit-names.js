@@ -346,7 +346,8 @@ function getEasyCoreApiPath() {
 
 // 打开保存云名单弹窗
 function openSaveCloudNamesModal() {
-    if (typeof isLoggedIn === 'undefined' || !isLoggedIn) {
+    if (!(typeof isDesktopLocal === 'function' && isDesktopLocal()) &&
+        (typeof isLoggedIn === 'undefined' || !isLoggedIn)) {
         showCustomAlert('请先登录', '提示');
         return;
     }
@@ -555,6 +556,7 @@ async function handleConfirmSaveCloud() {
         
         closeSaveCloudNamesModal();
         showCustomAlert('保存成功！共 ' + names.length + ' 人', '提示');
+        if (typeof refreshDesktopLocalLists === 'function') refreshDesktopLocalLists();
         
     } catch (error) {
         console.error('保存云名单失败:', error);

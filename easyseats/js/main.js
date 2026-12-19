@@ -8,12 +8,13 @@ import {
   bootToastShown, cancelBtn, canvas, chart, chartList, chartSelect, clamp, clearNamesBtn,
   cloudLoaded, currentMenu, editMode, exportBtn, fillSeatsBtn, finishBtn, gridAlign,
   gridSwitchWrap, groupOverviewBtn, groupPanel, groupPanelBody, groupPanelClose, groups,
-  initChartId, listItems, manualGroupBtn, manualGrouping, manualSeating, manualSelected, marquee,
-  namePickerClose, noticeGoBtn, noticeReloadBtn, npBody, npCurrent, npSearch, offsetX, offsetY,
-  pickerSeat, pinch, reloadBtn, saveBtn, scale, searchBtn, seatSearchClose, seatSearchInput,
-  seatSearchResults, seatSource, seats, seatsFit, setBootToastShown,
-  setChart, setChartList, setListItems, setMarquee, setOffsetX, setOffsetY, setPinch, setSaveLabel,
-  setScale, setTwoFinger, tabLayout, tabSeat, touchPan, twoFinger
+  isDesktop, isDesktopCloud, isDesktopLocal, listItems, manualGroupBtn, manualGrouping,
+  manualSeating, manualSelected, marquee, namePickerClose, noticeGoBtn, noticeReloadBtn,
+  npBody, npCurrent, npSearch, offsetX, offsetY, pickerSeat, pinch, reloadBtn, saveBtn, scale,
+  searchBtn, seatSearchClose, seatSearchInput, seatSearchResults, seatSource, seats, seatsFit,
+  setBootToastShown, setChart, setChartList, setEditMode, setListItems, setMarquee, setOffsetX,
+  setOffsetY, setPinch, setSaveLabel, setScale, setTwoFinger, tabLayout, tabSeat, touchPan,
+  twoFinger
 } from './state.js';
 import {
   abortSingleTouch, applyTransform, onTouchEnd, pinchAnchor, screenToWorld, startTouchPan, zoomAt
@@ -41,6 +42,10 @@ import {
 } from './search.js';
 import { handleNpKeydown } from './swap.js';
 import { disconnect as syncDisconnect } from './sync.js';
+import {
+  awaitDesktopReady, clearCloudPlaceholder, initDesktopIntegration, isCloudPlaceholderShown,
+  openConsoleDesktop, showCloudPlaceholder, showLocalManager
+} from './desktop.js';
   setSaveLabel(saveBtn.innerHTML);
 
   /* ================================================================
@@ -54,7 +59,7 @@ import { disconnect as syncDisconnect } from './sync.js';
 
   document.addEventListener('mousedown', e => {
     const t = e.target;
-    if (t instanceof Element && t.closest('input, textarea, select, [contenteditable], button, a')) return;
+    if (t instanceof Element && t.closest('input, textarea, select, label, [contenteditable], button, a')) return;
     e.preventDefault();
   }, { passive: false });
 
@@ -490,23 +495,78 @@ import { disconnect as syncDisconnect } from './sync.js';
 
   backBtn.addEventListener('click', goConsole);
 
+  function currentUrlChartId() {
+    try {
+      return parseInt(new URLSearchParams(window.location.search).get('cloud_seats_id') || '0', 10) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function resetChartView() {
+    setChart(null);
+    setChartList([]);
+    clearLayout();
+    syncDisconnect();      // 没有座位表就没有同步连接
+    hideNotice();
+    hideLoading();
+  }
+
+  function clearChartUrlParams() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('cloud_seats_id');
+    url.searchParams.delete('mode');
+    history.replaceState(null, '', url.toString());
+  }
+
   // 统一入口：拉座位表列表 → 加载 → 按 editMode 组装界面
-  export async function boot() {
+  export async function boot(preferId) {
+    const targetId = preferId !== undefined ? (parseInt(preferId, 10) || 0) : currentUrlChartId();
+
+    // 桌面端本地模式：没有指定座位表时进入应用内嵌的本地管理视图
+    if (isDesktopLocal() && !targetId) {
+      resetChartView();
+      clearChartUrlParams();
+      setEditMode(false);
+      applyModeUI();
+      await showLocalManager();
+      return;
+    }
+
     showLoading('加载座位表…');
     try {
-      const pick = await loadChartList(initChartId);
+      const pick = await loadChartList(targetId);
       hideLoading();
-      if (!pick) {
-        setChart(null);
-        setChartList([]);
-        clearLayout();
-        syncDisconnect();      // 没有座位表就没有同步连接
+
+      // 本地模式带着不存在的座位表 id 刷新：回到本地管理视图而不是误开别的表
+      if (isDesktopLocal() && targetId && pick !== targetId) {
+        resetChartView();
+        clearChartUrlParams();
+        setEditMode(false);
         applyModeUI();
+        toast('该本地座位表不存在或已被删除', true);
+        await showLocalManager();
+        return;
+      }
+
+      if (!pick) {
+        resetChartView();
+        applyModeUI();
+        if (isDesktopLocal()) {
+          await showLocalManager();
+          return;
+        }
+        if (isDesktopCloud()) {
+          // 桌面端不跳转页面：打开管理控制台并在窗口内展示占位提示
+          showCloudPlaceholder(true);
+          return;
+        }
         showNotice('还没有座位表',
           '请先到 EasyCore 控制台的「座位表」页创建一个座位表（创建时要选择它使用的名单），'
           + '再点该座位表的「编辑」进来摆座位。', true, '返回控制台');
         return;
       }
+      clearCloudPlaceholder();
       await loadChart(pick);
       applyModeUI();
       if (!editMode && cloudLoaded && !bootToastShown) {
@@ -520,13 +580,34 @@ import { disconnect as syncDisconnect } from './sync.js';
     }
   }
 
-  noticeGoBtn.addEventListener('click', () => {
+  async function openChartFromManager(chartId, edit) {
+    clearCloudPlaceholder();
     hideNotice();
-    if (chart) switchMode(true);                       // 有座位表：原地切到格局编辑
-    else goConsole();                                  // 没有座位表：走同一条「先保存再返回」的出口
+    setEditMode(!!edit);
+    const url = new URL(window.location.href);
+    url.searchParams.set('cloud_seats_id', String(chartId));
+    if (edit) url.searchParams.set('mode', 'edit_cloud_seats_set');
+    else url.searchParams.delete('mode');
+    history.replaceState(null, '', url.toString());
+    await boot(chartId);
+  }
+
+  noticeGoBtn.addEventListener('click', () => {
+    if (chart) {                                       // 有座位表：原地切到格局编辑
+      hideNotice();
+      switchMode(true);
+      return;
+    }
+    if (isDesktopCloud() && isCloudPlaceholderShown()) {   // 云端桌面占位：重新打开控制台
+      openConsoleDesktop();
+      return;
+    }
+    hideNotice();
+    goConsole();                                       // 没有座位表：走同一条「先保存再返回」的出口
   });
   noticeReloadBtn.addEventListener('click', () => {
     hideNotice();
+    clearCloudPlaceholder();
     if (chart) reloadChart(chart.chart_id);
     else boot();
   });
@@ -554,4 +635,13 @@ import { disconnect as syncDisconnect } from './sync.js';
   updateSeatCountHint();
   renderGroupPanel();
 
-  boot();
+  async function startApp() {
+    // 桌面环境先等本地/云端模式初选完成，再决定走本地管理视图还是正常加载
+    await awaitDesktopReady();
+    if (isDesktop()) {
+      initDesktopIntegration({ openChart: openChartFromManager });
+    }
+    await boot();
+  }
+
+  startApp();

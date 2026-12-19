@@ -143,6 +143,10 @@
   cursor: not-allowed;
 }
 
+.segmented-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 /* ================= 加载 ================= */
 .spinner {
   width: 22px;
@@ -323,4 +327,137 @@
 .thumb-fallback svg {
   width: 20px;
   height: 20px;
+}
+
+/* ================= 桌面端：推理来源与帮我决定 ================= */
+.inference-card {
+  margin-top: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--s-panel);
+  border: 1px solid var(--s-line);
+  border-radius: var(--r-sm);
+}
+
+.inference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.inference-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inference-label strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.inference-label span {
+  font-size: 12px;
+  color: var(--s-faint);
+}
+
+.inference-mode {
+  width: 190px;
+  flex: 0 0 auto;
+}
+
+.inference-assist {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.benchmark-result {
+  font-size: 12px;
+  color: var(--s-muted);
+}
+
+.benchmark-result[data-kind="local"] {
+  color: var(--s-success);
+}
+
+.benchmark-result[data-kind="cloud"] {
+  color: var(--s-accent);
+}
+
+.benchmark-result[data-kind="error"] {
+  color: var(--s-danger);
+}
+
+/* ================= 桌面端：设置弹窗 ================= */
+.settings-card {
+  max-width: 460px;
+}
+
+.settings-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-section .section-head {
+  margin-bottom: 0;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.settings-note {
+  color: var(--s-faint);
+  font-size: 12px;
+}
+
+/* ================= 桌面端：分组历史 ================= */
+.history-group + .history-group {
+  margin-top: 20px;
+}
+
+.history-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.history-group-title {
+  color: var(--s-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: .04em;
+}
+
+.history-group-body .state-block {
+  padding: 26px 12px;
+}
+
+.history-group-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--s-faint);
+  font-size: 12.5px;
+  border: 1px dashed var(--s-line);
+  border-radius: var(--r-sm);
 }

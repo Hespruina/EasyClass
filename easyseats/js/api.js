@@ -54,6 +54,7 @@ import { connect as syncConnect, disconnect as syncDisconnect } from './sync.js'
 
   export function apiPost(path, body) { return apiSend('POST', path, body); }
   export function apiPut(path, body) { return apiSend('PUT', path, body); }
+  export function apiDelete(path) { return apiSend('DELETE', path); }
 
   /* ================================================================
    *  排座模式：座位表选择与加载

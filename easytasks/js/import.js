@@ -17,6 +17,11 @@ function getCurrentUrl() {
 
 // 从易点名导入：跳到 randamer 的分享页，回来时 URL 带 names_get_token
 function importFromRandamer() {
+    // 桌面本地模式无法使用云端易点名导入：优雅降级提示，不整页跳转到外部地址
+    if (typeof isDesktopLocalMode === 'function' && isDesktopLocalMode()) {
+        showCustomAlert('本地模式暂不支持从易点名导入名单，请手动输入或在「选择本地名单」中使用本地名单');
+        return;
+    }
     const randamerApiUrl = 'https://easyclass.zhrhello.top/randamer/api.html';
     window.location.href = randamerApiUrl + '?url=' + encodeURIComponent(getCurrentUrl());
 }

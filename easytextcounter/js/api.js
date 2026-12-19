@@ -1,9 +1,13 @@
 /*
  * 易字数 API 封装。
  *
- * API 根地址按当前页面位置推导，而不是写死 /easycore：
+ * 云端根地址按当前页面位置推导，而不是写死 /easycore：
  *   https://host/easytextcounter/  -> https://host/easycore/api/text-counter/
  * 这样 nginx 前缀部署（/foo/easytextcounter/）也能落到 /foo/easycore/。
+ *
+ * 桌面端额外支持本地数据核来源（source = 'local'）：
+ *   /local-api/text-counter/
+ * 非桌面端只使用云端，行为与原线上页面一致。
  */
 window.TcApi = (function () {
     'use strict';
@@ -14,17 +18,27 @@ window.TcApi = (function () {
         return new URL(dir + '../easycore/', window.location.origin);
     }
 
-    var ROOT = new URL('api/text-counter/', apiBase()).href;
+    var CLOUD_ROOT = new URL('api/text-counter/', apiBase()).href;
+    var LOCAL_ROOT = new URL('/local-api/text-counter/', window.location.origin).href;
+
+    function rootFor(source) {
+        return source === 'local' ? LOCAL_ROOT : CLOUD_ROOT;
+    }
 
     function apiError(message, status, data) {
         var err = new Error(message);
         err.status = status || 0;
         err.data = data || null;
+        if (!status) {
+            err.network = true;
+        }
         return err;
     }
 
     async function request(path, options) {
         var opts = options || {};
+        var source = opts.source === 'local' ? 'local' : 'cloud';
+        var root = rootFor(source);
         var init = {
             method: opts.method || 'GET',
             credentials: 'include',
@@ -33,11 +47,29 @@ window.TcApi = (function () {
         if (opts.body !== undefined) {
             init.body = opts.body;
         }
+        var timer = 0;
+        var controller = null;
+        if (opts.timeoutMs > 0 && window.AbortController) {
+            controller = new AbortController();
+            init.signal = controller.signal;
+            timer = setTimeout(function () {
+                try { controller.abort(); } catch (e) { /* ignore */ }
+            }, opts.timeoutMs);
+        }
         var res;
         try {
-            res = await fetch(ROOT + path, init);
+            res = await fetch(root + path, init);
         } catch (e) {
+            if (e && e.name === 'AbortError') {
+                var timeoutErr = apiError('网络连接超时，请检查网络后重试', 0, null);
+                timeoutErr.timeout = true;
+                throw timeoutErr;
+            }
             throw apiError('网络连接失败，请检查网络后重试', 0, null);
+        } finally {
+            if (timer) {
+                clearTimeout(timer);
+            }
         }
         var data = null;
         var contentType = res.headers.get('Content-Type') || '';
@@ -51,33 +83,59 @@ window.TcApi = (function () {
         return data || {};
     }
 
+    /*
+     * 云端不可用判定：网络异常 / 超时（status 0）或网关 502/503/504。
+     * 429（游客额度）、4xx 等业务错误不在其中，仍按原逻辑提示。
+     */
+    function isCloudUnavailable(err) {
+        if (!err) {
+            return false;
+        }
+        if (err.network || err.status === 0) {
+            return true;
+        }
+        return err.status === 502 || err.status === 503 || err.status === 504;
+    }
+
     function count(blob, options) {
         var opts = options || {};
+        var source = opts.source === 'local' ? 'local' : 'cloud';
         var form = new FormData();
-        form.append('image', blob, 'page.jpg');
+        form.append('image', blob, opts.filename || 'page.jpg');
         form.append('sensitivity', opts.sensitivity || 'standard');
         if (opts.recordId) {
             form.append('record_id', String(opts.recordId));
         }
-        return request('count', { method: 'POST', body: form });
+        if (source === 'local' && opts.ephemeral) {
+            form.append('ephemeral', '1');
+        }
+        var requestOpts = { method: 'POST', body: form, source: source };
+        if (opts.timeoutMs) {
+            requestOpts.timeoutMs = opts.timeoutMs;
+        }
+        return request('count', requestOpts);
     }
 
-    function listRecords() {
-        return request('records');
+    function listRecords(source) {
+        return request('records', { source: source });
     }
 
-    function deleteRecord(recordId) {
-        return request('records/' + encodeURIComponent(recordId), { method: 'DELETE' });
+    function deleteRecord(recordId, source) {
+        return request('records/' + encodeURIComponent(recordId), {
+            method: 'DELETE',
+            source: source
+        });
     }
 
-    function thumbnailUrl(recordId) {
-        return ROOT + 'records/' + encodeURIComponent(recordId) + '/thumbnail';
+    function thumbnailUrl(recordId, source) {
+        return rootFor(source) + 'records/' + encodeURIComponent(recordId) + '/thumbnail';
     }
 
     return {
         count: count,
         listRecords: listRecords,
         deleteRecord: deleteRecord,
-        thumbnailUrl: thumbnailUrl
+        thumbnailUrl: thumbnailUrl,
+        isCloudUnavailable: isCloudUnavailable
     };
 })();

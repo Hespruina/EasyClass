@@ -3,11 +3,9 @@ let isLoggedIn = false;
 let isGuest = false;      // 是否游客账号
 let currentUser = null;
 
-// 获取API基础路径
+// 获取API基础路径（归一化为绝对 URL，桌面根路径与线上子路径都适用）
 function getEasyCoreApiPath() {
-    const pathname = window.location.pathname;
-    const lastSlash = pathname.lastIndexOf('/');
-    return pathname.substring(0, lastSlash + 1) + '../easycore/';
+    return new URL('../easycore/', window.location.href).href;
 }
 
 // 获取用户信息
@@ -16,11 +14,13 @@ async function fetchUserInfo() {
     const accountLoggedIn = document.getElementById('accountLoggedIn');
     const accountLoggedOut = document.getElementById('accountLoggedOut');
     const cloudListSection = document.getElementById('cloudListSection');
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
     
     if (accountLoading) accountLoading.classList.remove('hidden');
     if (accountLoggedIn) accountLoggedIn.classList.add('hidden');
     if (accountLoggedOut) accountLoggedOut.classList.add('hidden');
-    if (cloudListSection) cloudListSection.classList.add('hidden');
+    // 本地模式名单不依赖登录态，不清空/隐藏名单区域
+    if (cloudListSection && !localMode) cloudListSection.classList.add('hidden');
     
     try {
         const response = await fetch(getEasyCoreApiPath() + 'api/user/info', {
@@ -35,7 +35,6 @@ async function fetchUserInfo() {
                 currentUser = data.user;
                 isGuest = !!(data.user.is_guest);
                 updateAccountUI();
-                fetchAndRenderCloudLists();
             } else {
                 isLoggedIn = false;
                 isGuest = false;
@@ -55,6 +54,11 @@ async function fetchUserInfo() {
         currentUser = null;
         updateAccountUI();
     }
+
+    // 已登录（含游客）或桌面本地模式：渲染名单列表；本地模式始终可用
+    if (isLoggedIn || (typeof isDesktopLocalMode === 'function' && isDesktopLocalMode())) {
+        fetchAndRenderCloudLists();
+    }
 }
 
 // 更新账户UI
@@ -67,6 +71,7 @@ function updateAccountUI() {
     const accountEmail = document.getElementById('accountEmail');
     const saveCloudNamesBtn = document.getElementById('saveCloudNamesBtn');
     const accountLogoutBtn = document.getElementById('accountLogoutBtn');
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
     
     if (accountLoading) accountLoading.classList.add('hidden');
     
@@ -106,7 +111,15 @@ function updateAccountUI() {
     } else {
         if (accountLoggedIn) accountLoggedIn.classList.add('hidden');
         if (accountLoggedOut) accountLoggedOut.classList.remove('hidden');
-        if (saveCloudNamesBtn) saveCloudNamesBtn.classList.add('hidden');
+        if (saveCloudNamesBtn) {
+            // 本地模式名单保存到本机，不依赖云端登录态
+            if (localMode) saveCloudNamesBtn.classList.remove('hidden');
+            else saveCloudNamesBtn.classList.add('hidden');
+        }
+    }
+    if (localMode) {
+        const cloudListSection = document.getElementById('cloudListSection');
+        if (cloudListSection) cloudListSection.classList.remove('hidden');
     }
 }
 
@@ -126,7 +139,9 @@ async function handleLogout() {
             updateAccountUI();
             
             const cloudListSection = document.getElementById('cloudListSection');
-            if (cloudListSection) cloudListSection.classList.add('hidden');
+            const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+            if (cloudListSection && !localMode) cloudListSection.classList.add('hidden');
+            if (localMode) fetchAndRenderCloudLists();
             
             showCustomAlert('已成功登出', '提示');
         } else {
@@ -140,6 +155,15 @@ async function handleLogout() {
 
 // 登录跳转（游客升级正式账号走 SSO）
 function handleLogin() {
+    // 桌面端不整页跳转 /easycore/login，改用应用内账号中心模态
+    if (window.ECDesktop && typeof window.ECDesktop.handleLogin === 'function') {
+        window.ECDesktop.handleLogin(getEasyCoreApiPath() + 'login');
+        return;
+    }
+    if (window.ECDesktop && typeof window.ECDesktop.openAccount === 'function') {
+        window.ECDesktop.openAccount();
+        return;
+    }
     window.location.href = getEasyCoreApiPath() + 'login';
 }
 
@@ -440,9 +464,88 @@ function initTabs() {
     });
 }
 
+// ==================== 桌面端（EasyClassDesktop）适配 ====================
+
+function applyDesktopModeUI() {
+    if (typeof isDesktopApp !== 'function' || !isDesktopApp()) return;
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+
+    const title = document.getElementById('cloudListTitle');
+    if (title) title.textContent = localMode ? '本地名单' : '云名单导入';
+    const emptyTitle = document.getElementById('cloudListEmptyTitle');
+    if (emptyTitle) emptyTitle.textContent = localMode ? '暂无本地名单' : '暂无云名单';
+    const emptyDesc = document.getElementById('cloudListEmptyDesc');
+    if (emptyDesc) emptyDesc.textContent = localMode ? '点击下方「管理本地名单」创建' : '请先在云端创建名单';
+
+    const manageBtn = document.getElementById('manageLocalListsBtn');
+    if (manageBtn) manageBtn.classList.toggle('hidden', !localMode);
+    const consoleBtn = document.getElementById('desktopOpenConsoleBtn');
+    if (consoleBtn) consoleBtn.classList.remove('hidden');
+    const createManageBtn = document.getElementById('createManageLocalListsBtn');
+    if (createManageBtn) createManageBtn.classList.toggle('hidden', !localMode);
+
+    const sourceTab = document.getElementById('createSourceCloud');
+    if (sourceTab) sourceTab.textContent = localMode ? '选择本地名单' : '选择云名单';
+    const cloudHint = document.getElementById('createCloudHint');
+    if (cloudHint) {
+        cloudHint.textContent = localMode
+            ? '本地名单来自应用内「管理本地名单」。任务会绑定并跟随该名单变化。'
+            : '云名单来自 EasyCore 账号（游客也能用）。创建时会复制名单快照，之后改动名单不影响已有任务。';
+    }
+    const editGroup = document.getElementById('editTaskListGroup');
+    if (editGroup) editGroup.classList.remove('hidden');
+    const editSub = document.getElementById('editTaskModalSub');
+    if (editSub) editSub.textContent = '修改任务名称与完成方式，可重新绑定名单。学生名单与进度请在任务页的「编辑名单」中调整。';
+    const editHint = document.getElementById('editTaskListHint');
+    if (editHint) {
+        editHint.textContent = localMode
+            ? '可选择一份本地名单绑定任务（跟随名单变化）；选择「不绑定」则只保存当前名单快照。'
+            : '可选择一份云名单绑定任务（跟随名单变化）；选择「不绑定」则只保存当前名单快照。';
+    }
+    const emptyDescMain = document.getElementById('taskEmptyDesc');
+    if (emptyDescMain) {
+        emptyDescMain.innerHTML = localMode
+            ? '点击「新建任务」创建第一个任务。<br>名单、进度与评分全部保存在本机，离线可用。'
+            : '点击「新建任务」创建第一个任务。<br>名单、进度与评分全部保存在云端，同一账号多设备实时同步。';
+    }
+    const syncStatus = document.getElementById('taskSyncStatus');
+    if (localMode && syncStatus && syncStatus.textContent.indexOf('正在连接云端') !== -1) {
+        syncStatus.textContent = '正在连接本地数据…';
+    }
+}
+
+function initDesktopIntegration() {
+    if (typeof isDesktopApp !== 'function' || !isDesktopApp()) return;
+    applyDesktopModeUI();
+    if (window.ECDesktop.ready && typeof window.ECDesktop.ready.then === 'function') {
+        window.ECDesktop.ready.then(function () { applyDesktopModeUI(); }).catch(function () {});
+    }
+    // 关闭账号中心模态后刷新用户信息与名单列表
+    window.addEventListener('ec-account-changed', function () {
+        if (typeof fetchUserInfo === 'function') fetchUserInfo();
+    });
+    const manageBtn = document.getElementById('manageLocalListsBtn');
+    if (manageBtn) {
+        manageBtn.addEventListener('click', function () {
+            if (window.ECDesktop && typeof window.ECDesktop.openLocalLists === 'function') {
+                window.ECDesktop.openLocalLists();
+            }
+        });
+    }
+    const createManageBtn = document.getElementById('createManageLocalListsBtn');
+    if (createManageBtn) {
+        createManageBtn.addEventListener('click', function () {
+            if (window.ECDesktop && typeof window.ECDesktop.openLocalLists === 'function') {
+                window.ECDesktop.openLocalLists();
+            }
+        });
+    }
+}
+
 // 初始化账户系统集成
 function initAccountSystem() {
     initTabs();
+    initDesktopIntegration();
     
     const accountLoginBtn = document.getElementById('accountLoginBtn');
     const accountLogoutBtn = document.getElementById('accountLogoutBtn');

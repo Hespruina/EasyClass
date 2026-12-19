@@ -18,6 +18,10 @@ function getCurrentUrl() {
 
 // 从易点名导入：跳到 randamer 的分享页，回来时 URL 带 names_get_token
 function importFromRandamer() {
+    if (window.ECDesktop) {
+        showCustomAlert('桌面端暂不支持从易点名网页导入名单，请使用本地名单或手动输入。', '提示');
+        return;
+    }
     const randamerApiUrl = 'https://easyclass.zhrhello.top/randamer/api.html';
     window.location.href = randamerApiUrl + '?url=' + encodeURIComponent(getCurrentUrl());
 }
@@ -72,15 +76,23 @@ async function checkTokenAndImport() { return false; }
 // ==================== 新建计票的名单收集 ====================
 
 async function readCreateTaskNames() {
+    const local = typeof isDesktopLocal === 'function' && isDesktopLocal();
     if (createTaskSource === 'cloud') {
         const select = document.getElementById('createTaskCloudList');
-        const listId = select ? select.value : '';
-        if (!listId) { showCustomAlert('请选择一份云名单'); return null; }
+        let listId = select ? select.value : '';
+        // 本地模式：未显式选择时默认应用当前激活的本地名单
+        if (!listId && local && window.ECDesktop && typeof window.ECDesktop.getActiveLocalList === 'function') {
+            try {
+                const active = await window.ECDesktop.getActiveLocalList();
+                if (active && active.id != null) listId = String(active.id);
+            } catch (e) { /* 忽略 */ }
+        }
+        if (!listId) { showCustomAlert(local ? '请选择一份本地名单' : '请选择一份云名单'); return null; }
         let data;
         try {
             data = await CloudSync.api('api/lists/' + encodeURIComponent(listId));
         } catch (e) {
-            showCustomAlert('读取云名单失败：' + e.message);
+            showCustomAlert((local ? '读取本地名单失败：' : '读取云名单失败：') + e.message);
             return null;
         }
         const items = Array.isArray(data.items) ? data.items : [];

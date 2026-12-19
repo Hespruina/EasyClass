@@ -68,6 +68,13 @@
             </a>
         </div>
         <div class="header-right">
+            <button type="button" class="btn btn-ghost" id="settingsBtn" aria-haspopup="dialog" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+                </svg>
+                <span>设置</span>
+            </button>
             <button type="button" class="btn btn-ghost" id="historyBtn" aria-haspopup="dialog">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 12a9 9 0 1 0 3-6.7"></path>
@@ -115,6 +122,23 @@
             </div>
             <input type="file" id="fileInput" accept="image/*" hidden>
             <p class="capture-hint">支持 JPG / PNG / WebP · 纸张摆正、整页拍全、光线均匀</p>
+        </div>
+
+        <div class="inference-card" id="inferenceCard" hidden>
+            <div class="inference-row">
+                <div class="inference-label">
+                    <strong>推理来源</strong>
+                    <span data-inference-desc>优先云端识别，云端不可用时自动切换到本地模型。</span>
+                </div>
+                <div class="segmented segmented-2 inference-mode" role="group" aria-label="推理来源">
+                    <button type="button" data-inference-mode="cloud_first">优先云端</button>
+                    <button type="button" data-inference-mode="local_only">仅本地</button>
+                </div>
+            </div>
+            <div class="inference-assist">
+                <button type="button" class="btn btn-ghost" data-benchmark-btn>帮我决定</button>
+                <span class="benchmark-result" data-benchmark-result hidden></span>
+            </div>
         </div>
 
         <ul class="feature-row">
@@ -276,7 +300,7 @@
     <header class="drawer-head">
         <div>
             <h2 id="historyTitle">识别历史</h2>
-            <p>最近 50 条 · 仅登录账号保存</p>
+            <p id="historySubtitle">最近 50 条 · 仅登录账号保存</p>
         </div>
         <button type="button" class="btn btn-icon" id="historyClose" aria-label="关闭历史记录">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
@@ -341,9 +365,42 @@
     </div>
 </div>
 
+<!-- ================= 设置（桌面端） ================= -->
+<div class="modal" id="settingsModal" hidden>
+    <div class="modal-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <header class="modal-head">
+            <span id="settingsTitle">设置</span>
+            <button type="button" class="btn btn-icon" id="settingsClose" aria-label="关闭设置">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+            </button>
+        </header>
+        <div class="settings-body">
+            <div class="settings-section">
+                <div class="section-head">
+                    <span>推理来源</span>
+                    <span>桌面端设置</span>
+                </div>
+                <div class="segmented segmented-2" role="group" aria-label="推理来源">
+                    <button type="button" data-inference-mode="cloud_first">优先云端</button>
+                    <button type="button" data-inference-mode="local_only">仅本地</button>
+                </div>
+                <p class="section-desc" data-inference-desc>优先云端识别，云端不可用时自动切换到本地模型。</p>
+            </div>
+            <div class="settings-section">
+                <div class="settings-actions">
+                    <button type="button" class="btn btn-secondary" data-benchmark-btn>帮我决定</button>
+                    <span class="benchmark-result" data-benchmark-result hidden></span>
+                </div>
+                <p class="settings-note">用示例图片测试本机识别速度，仅给出建议，不会自动修改设置，也不会保存到历史或消耗云端额度。</p>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="js/api.js" defer></script>
+<script src="js/desktop.js" defer></script>
 <script src="js/overlay.js" defer></script>
 <script src="js/camera.js" defer></script>
 <script src="js/orientation.js" defer></script>

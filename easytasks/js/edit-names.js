@@ -339,14 +339,13 @@ return html;
 
 // 获取当前登录状态（从account.js全局变量获取）
 function getEasyCoreApiPath() {
-    const pathname = window.location.pathname;
-    const lastSlash = pathname.lastIndexOf('/');
-    return pathname.substring(0, lastSlash + 1) + '../easycore/';
+    return new URL('../easycore/', window.location.href).href;
 }
 
 // 打开保存云名单弹窗
 function openSaveCloudNamesModal() {
-    if (typeof isLoggedIn === 'undefined' || !isLoggedIn) {
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+    if (!localMode && (typeof isLoggedIn === 'undefined' || !isLoggedIn)) {
         showCustomAlert('请先登录', '提示');
         return;
     }

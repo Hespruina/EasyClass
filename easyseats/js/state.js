@@ -17,6 +17,15 @@
   // EasyCore 云端接口（同源，Cookie 直接带上）
   export const API_BASE = '/easycore/api';
   export const CONSOLE_URL = '/easycore/?tab=seats';
+
+  /* ---------- EasyClassDesktop 桌面环境（非桌面环境为 null） ---------- */
+  export const DESKTOP = (typeof window !== 'undefined' && window.ECDesktop && window.ECDesktop.ready)
+    ? window.ECDesktop : null;
+  export let deskMode = '';   // 桌面模式：'local' | 'cloud' | ''（非桌面 / 尚未初选完成）
+  export function setDeskMode(v) { deskMode = v; }
+  export function isDesktop() { return !!DESKTOP; }
+  export function isDesktopLocal() { return !!DESKTOP && deskMode === 'local'; }
+  export function isDesktopCloud() { return !!DESKTOP && deskMode === 'cloud'; }
   // 保存按钮的原始内容（SVG + 文案）在 DOM 就绪后抓取，保存失败 / 完成时用它还原
   export let SAVE_LABEL = '';
 

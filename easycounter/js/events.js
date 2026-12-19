@@ -352,6 +352,11 @@
   // 页面加载：先拉云端任务列表，再处理从易点名 / 云名单带回来的名单 token
   window.addEventListener('load', function () {
     (async function () {
+      // 桌面端：等模式解析完成再开始取数据 / 渲染（非桌面环境 ECDesktop 不存在）
+      if (window.ECDesktop && window.ECDesktop.ready && typeof window.ECDesktop.ready.then === 'function') {
+        try { await window.ECDesktop.ready; } catch (err) { /* 忽略，继续按默认模式 */ }
+      }
+      if (typeof initDesktopIntegration === 'function') initDesktopIntegration();
       await bootstrapTasks();
       // 控制台「计票进程」点「打开」会带 ?task_id=，直接进入那次计票
       if (await enterTaskFromUrl()) return;

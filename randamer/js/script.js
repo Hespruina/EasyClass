@@ -228,15 +228,24 @@ function hideRemoteQr() {
     if (codeEl) codeEl.textContent = '';
 }
 
-// 客户端模式下启动加载文案改为「正在加载...」
+// 客户端模式下启动加载文案改为「正在加载...」，并隐藏返回首页按钮
 if (isDesktopApp()) {
     const loadingTextEl = document.querySelector('.loading-text');
     if (loadingTextEl) loadingTextEl.textContent = '正在加载...';
+    const homeBtnContainer = document.querySelector('.home-button-container');
+    if (homeBtnContainer) homeBtnContainer.style.display = 'none';
 }
 
 // 构造原生 WebSocket URL（支持查询参数）
 function getWsUrl(params = {}) {
     if (isDesktopApp()) {
+        // 优先连接本地 EasyCore 常驻中继（复用云端长连接，遥控码即时返回）
+        if (window.__EASYCLASS_LOCAL_WS_URL__) {
+            let localUrl = String(window.__EASYCLASS_LOCAL_WS_URL__);
+            const localQuery = new URLSearchParams(params).toString();
+            if (localQuery) localUrl += '?' + localQuery;
+            return localUrl;
+        }
         const cloudBase = getCloudWsBase();
         if (cloudBase) {
             let url = cloudBase + '/api/randamer/ws';
@@ -1769,6 +1778,10 @@ window.__EASYCLASS_ACCOUNT_MODAL_CLOSED__ = function() {
 
 window.__EASYCLASS_LOAD_LOCAL_LIST__ = function(list) {
     applyLocalListData(list, {});
+};
+
+window.__EASYCLASS_PREFIXES_CHANGED__ = function() {
+    loadBroadcastPrefixes();
 };
 
 // 清除code超时定时器
@@ -3587,10 +3600,29 @@ function initBroadcastSetting() {
         }
     });
 
-    // 管理前缀列表：新标签页打开 EasyCore 前缀管理页
+    // 管理前缀列表：桌面端由 EasyCore 模态窗口处理，在线模式新标签页打开 EasyCore 前缀管理页
     const manageBtn = document.getElementById('manage-prefixes-btn');
     if (manageBtn) {
         manageBtn.addEventListener('click', () => {
+            if (isDesktopApp()) {
+                if (window.easyclass && typeof window.easyclass.call === 'function') {
+                    try {
+                        const ret = window.easyclass.call('openPrefixes', {});
+                        if (ret && typeof ret.catch === 'function') {
+                            ret.catch(err => {
+                                console.error('打开前缀管理失败:', err);
+                                showCustomAlert('打开前缀管理失败：' + (err && err.message ? err.message : err));
+                            });
+                        }
+                    } catch (err) {
+                        console.error('打开前缀管理失败:', err);
+                        showCustomAlert('打开前缀管理失败');
+                    }
+                } else {
+                    showCustomAlert('请在 EasyClass 客户端中使用前缀管理功能');
+                }
+                return;
+            }
             let base = getApiBasePath();
             // getApiBasePath() 返回以 /easycore/ 结尾的路径
             if (base && base !== '/') {

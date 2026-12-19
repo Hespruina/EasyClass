@@ -184,8 +184,67 @@ function nextRetryDelay() {
     return Math.min(RETRY_STEP * Math.pow(2, dropFails - 2), RETRY_CAP);
 }
 
+// 是否运行在 EasyClassDesktop 客户端环境（由桌面端服务注入标记）
+function isDesktopApp() {
+    return !!(window.__EASYCLASS_DESKTOP__ || window.__EASYCLASS_APP__);
+}
+
+function getCloudWsBase() {
+    if (window.__EASYCLASS_CLOUD_WS_BASE__) return String(window.__EASYCLASS_CLOUD_WS_BASE__).replace(/\/$/, '');
+    const bases = window.__EASYCLASS_CLOUD_WS_BASES__ || [];
+    if (bases.length) return String(bases[0]).replace(/\/$/, '');
+    return '';
+}
+
+function getPhonePageOrigin() {
+    if (isDesktopApp() && window.__EASYCLASS_CLOUD_ORIGIN__) {
+        return String(window.__EASYCLASS_CLOUD_ORIGIN__).replace(/\/$/, '');
+    }
+    return window.location.origin;
+}
+
+function buildPhoneQrImageUrl(code) {
+    const target = getPhonePageOrigin() + '/randamer/phone/index.html?code=' + encodeURIComponent(code || '');
+    return 'https://api.pwmqr.com/qrcode/create/?url=' + encodeURIComponent(target);
+}
+
+function showRemoteQr(code) {
+    const container = document.querySelector('.erweimacontaner');
+    const codeEl = document.getElementById('yuanchengma');
+    const img = document.getElementById('erweimaimage');
+    if (!code) {
+        hideRemoteQr();
+        return;
+    }
+    if (codeEl) codeEl.textContent = `遥控码：${code}`;
+    if (img) img.src = buildPhoneQrImageUrl(code);
+    if (container) container.classList.remove('hidden');
+}
+
+function hideRemoteQr() {
+    const container = document.querySelector('.erweimacontaner');
+    const codeEl = document.getElementById('yuanchengma');
+    if (container) container.classList.add('hidden');
+    if (codeEl) codeEl.textContent = '';
+}
+
+// 客户端模式下启动加载文案改为「正在加载...」
+if (isDesktopApp()) {
+    const loadingTextEl = document.querySelector('.loading-text');
+    if (loadingTextEl) loadingTextEl.textContent = '正在加载...';
+}
+
 // 构造原生 WebSocket URL（支持查询参数）
 function getWsUrl(params = {}) {
+    if (isDesktopApp()) {
+        const cloudBase = getCloudWsBase();
+        if (cloudBase) {
+            let url = cloudBase + '/api/randamer/ws';
+            const query = new URLSearchParams(params).toString();
+            if (query) url += '?' + query;
+            return url;
+        }
+    }
     const basePath = getApiBasePath();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     let url = protocol + '//' + window.location.host + basePath + 'api/randamer/ws';
@@ -739,7 +798,14 @@ function hideNameSelectModal() {
 function showQrModal() {
     const modal = document.getElementById('qrModal');
     const qrImage = document.getElementById('uploadQrCode');
-    
+    const erweimaContainer = document.querySelector('.erweimacontaner');
+
+    // 没有拿到 code 或服务器断开时不展示二维码
+    if (!yuanchengma || !erweimaContainer || erweimaContainer.classList.contains('hidden')) {
+        showCustomAlert('当前未获取到遥控码，请等待服务器连接后再试。');
+        return;
+    }
+
     // 设置二维码图片为当前的二维码
     const erweimaimage = document.getElementById('erweimaimage');
     if (erweimaimage) {
@@ -1261,7 +1327,6 @@ function pickFinalInWindow(initialName, pool) {
 // 遥控码刷新动画函数
 function playCodeRefreshAnimation(newCode) {
     const yuanchengmaEl = document.getElementById('yuanchengma');
-    const erweimaimage = document.getElementById('erweimaimage');
     
     // 动画1: 淡出隐藏
     yuanchengmaEl.classList.add('code-refresh-fadeout');
@@ -1282,15 +1347,8 @@ function playCodeRefreshAnimation(newCode) {
             reconnectFailCount = 0;
             
             // 更新显示
-            yuanchengmaEl.textContent = `遥控码：${yuanchengma}`;
+            showRemoteQr(yuanchengma);
             yuanchengmaEl.classList.add('code-refresh-flash');
-            erweimaimage.src = `https://api.pwmqr.com/qrcode/create/?url=https://${window.location.host}/randamer/phone/index.html?code=${yuanchengma}`;
-            
-            // 显示二维码区域
-            const erweimaContainer = document.querySelector('.erweimacontaner');
-            if (erweimaContainer) {
-                erweimaContainer.classList.remove('hidden');
-            }
             
             // 闪烁结束后恢复正常颜色
             setTimeout(() => {
@@ -1345,6 +1403,7 @@ function initRemoteCodeClickHandler() {
             refreshConnected = true;
             dropFails = 0;
             console.log('重置后的WebSocket 连接已打开');
+            updateConnectionStatus(true);
             isConnecting = false;
             // 立即请求新code
             wsSend({ type: 'get_code' });
@@ -1413,13 +1472,7 @@ function resetSocketMessageHandlers() {
                 reconnectFailCount = 0;
                 savedCode = data.code;
                 yuanchengma = data.code;
-                document.getElementById('yuanchengma').textContent = `遥控码：${yuanchengma}`;
-                const erweimaimage = document.getElementById('erweimaimage');
-                erweimaimage.src = `https://api.pwmqr.com/qrcode/create/?url=https://${window.location.host}/randamer/phone/index.html?code=${yuanchengma}`;
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.remove('hidden');
-                }
+                showRemoteQr(yuanchengma);
                 console.log('收到遥控码:', yuanchengma);
                 showLoadingOverlay(false);
                 if (isNamesLoaded) {
@@ -1434,13 +1487,7 @@ function resetSocketMessageHandlers() {
                 clearCodeTimeout();
                 savedCode = data.code;
                 yuanchengma = data.code;
-                document.getElementById('yuanchengma').textContent = `遥控码：${yuanchengma}`;
-                const erweimaimage = document.getElementById('erweimaimage');
-                erweimaimage.src = `https://api.pwmqr.com/qrcode/create/?url=https://${window.location.host}/randamer/phone/index.html?code=${yuanchengma}`;
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.remove('hidden');
-                }
+                showRemoteQr(yuanchengma);
                 console.log('重连成功，code:', yuanchengma);
                 showLoadingOverlay(false);
                 if (isNamesLoaded) {
@@ -1455,11 +1502,7 @@ function resetSocketMessageHandlers() {
                 savedCode = '';
                 reconnectFailCount = 0;
                 yuanchengma = '';
-                document.getElementById('yuanchengma').textContent = '';
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.add('hidden');
-                }
+                hideRemoteQr();
                 showCustomAlert('遥控码不可用，请刷新页面重新获取。');
             } else if (data.type === 'code_refreshed') {
                 // code过期，服务器下发新code
@@ -1472,11 +1515,7 @@ function resetSocketMessageHandlers() {
                 console.log('服务器无可分配的遥控码');
                 savedCode = '';
                 yuanchengma = '';
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.add('hidden');
-                }
-                document.getElementById('yuanchengma').textContent = '';
+                hideRemoteQr();
             } else if (data.type === 'ask_has_names') {
                 // 服务端主动询问本机是否已拥有名单，如实应答
                 console.log('收到服务端对本机名单状态的询问');
@@ -1605,11 +1644,18 @@ function updateConnectionStatus(connected) {
     const statusText = document.getElementById('statusText');
 
     if (connected) {
-        statusText.classList.remove('disconnected');
-        statusText.textContent = '服务器连接正常';
+        if (statusText) {
+            statusText.classList.remove('disconnected');
+            statusText.textContent = '服务器连接正常';
+        }
     } else {
-        statusText.classList.add('disconnected');
-        statusText.textContent = '服务器连接断开';
+        if (statusText) {
+            statusText.classList.add('disconnected');
+            statusText.textContent = '服务器连接断开';
+        }
+        // 断开连接时遥控码已失效，隐藏二维码
+        yuanchengma = '';
+        hideRemoteQr();
     }
 }
 
@@ -1624,6 +1670,106 @@ function showLoadingOverlay(show) {
         }
     }
 }
+
+// ==================== EasyClassDesktop 本地应用适配 ====================
+
+// 打开账户中心模态窗口（本地应用模式）
+function openDesktopAccountModal() {
+    if (window.easyclass && typeof window.easyclass.call === 'function') {
+        try {
+            const ret = window.easyclass.call('openAccount', {});
+            if (ret && typeof ret.catch === 'function') {
+                ret.catch(err => console.error('打开账户中心失败:', err));
+            }
+            return;
+        } catch (err) {
+            console.error('打开账户中心失败:', err);
+        }
+    }
+    showUserInfoModal();
+}
+
+// 打开本地名单模态窗口（本地应用模式）
+function openDesktopLocalListsModal() {
+    if (window.easyclass && typeof window.easyclass.call === 'function') {
+        try {
+            const ret = window.easyclass.call('openLocalLists', {});
+            if (ret && typeof ret.catch === 'function') {
+                ret.catch(err => {
+                    console.error('打开本地名单失败:', err);
+                    showCustomAlert('打开本地名单失败：' + (err && err.message ? err.message : err));
+                });
+            }
+            return;
+        } catch (err) {
+            console.error('打开本地名单失败:', err);
+        }
+    }
+    showCustomAlert('请在 EasyClass 客户端中使用本地名单功能');
+}
+
+// 把本地名单应用为当前名单（来自本地名单窗口的「使用它」或启动恢复）
+function applyLocalListData(list, options) {
+    const opts = options || {};
+    if (!list || !Array.isArray(list.names)) return false;
+    const names = list.names
+        .map(n => (typeof n === 'string' ? n.trim() : ''))
+        .filter(n => n.length > 0);
+    if (!names.length) return false;
+
+    xingming = names;
+    setGendersFromArray(names, list.genders);
+    isNamesLoaded = true;
+    applyLocalListMode();
+    saveToLocalStorage();
+
+    updateSliderMax();
+    rebuildAvailableNamesCache();
+    paichuleibiao = [];
+    updateProtectionPoolDisplay();
+
+    const xingmingxianshi = document.getElementById('xingmingxianshi');
+    if (xingmingxianshi) xingmingxianshi.textContent = '名单已就绪';
+    updateButtonState();
+
+    if (!opts.silent) {
+        const nameSelectModal = document.getElementById('nameSelectModal');
+        if (nameSelectModal && nameSelectModal.classList.contains('show')) {
+            hideNameSelectModal();
+        }
+        const qrModal = document.getElementById('qrModal');
+        if (qrModal && qrModal.classList.contains('show')) hideQrModal();
+        showLoadingOverlay(false);
+        if (socket && socket.readyState === WebSocket.OPEN && yuanchengma) {
+            wsSend({ type: 'is_names_geted', code: yuanchengma, is_geted: true });
+        }
+    }
+    console.log('已加载本地名单:', list.name || list.id, '共', names.length, '人');
+    return true;
+}
+
+// 启动时从本地 EasyCore 读取当前激活的本地名单
+async function loadActiveLocalListFromEasyCore() {
+    try {
+        const response = await fetch('/api/local-lists/active', { credentials: 'include' });
+        if (!response.ok) return false;
+        const data = await response.json();
+        const list = data && data.list;
+        if (!list || !Array.isArray(list.names) || !list.names.length) return false;
+        return applyLocalListData(list, { silent: true });
+    } catch (err) {
+        console.warn('读取本地激活名单失败:', err);
+        return false;
+    }
+}
+
+window.__EASYCLASS_ACCOUNT_MODAL_CLOSED__ = function() {
+    fetchUserInfo();
+};
+
+window.__EASYCLASS_LOAD_LOCAL_LIST__ = function(list) {
+    applyLocalListData(list, {});
+};
 
 // 清除code超时定时器
 function clearCodeTimeout() {
@@ -1717,13 +1863,7 @@ function initWebSocket(reconnectCode = null) {
                 reconnectFailCount = 0;
                 savedCode = data.code;
                 yuanchengma = data.code;
-                document.getElementById('yuanchengma').textContent = `遥控码：${yuanchengma}`;
-                const erweimaimage = document.getElementById('erweimaimage');
-                erweimaimage.src = `https://api.pwmqr.com/qrcode/create/?url=https://${window.location.host}/randamer/phone/index.html?code=${yuanchengma}`;
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.remove('hidden');
-                }
+                showRemoteQr(yuanchengma);
                 console.log('收到遥控码:', yuanchengma);
                 showLoadingOverlay(false);
                 if (isNamesLoaded) {
@@ -1737,13 +1877,7 @@ function initWebSocket(reconnectCode = null) {
                 reconnectFailCount = 0;
                 savedCode = data.code;
                 yuanchengma = data.code;
-                document.getElementById('yuanchengma').textContent = `遥控码：${yuanchengma}`;
-                const erweimaimage = document.getElementById('erweimaimage');
-                erweimaimage.src = `https://api.pwmqr.com/qrcode/create/?url=https://${window.location.host}/randamer/phone/index.html?code=${yuanchengma}`;
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.remove('hidden');
-                }
+                showRemoteQr(yuanchengma);
                 console.log('重连成功，code:', yuanchengma);
                 showLoadingOverlay(false);
                 if (isNamesLoaded) {
@@ -1757,11 +1891,7 @@ function initWebSocket(reconnectCode = null) {
                 savedCode = '';
                 reconnectFailCount = 0;
                 yuanchengma = '';
-                document.getElementById('yuanchengma').textContent = '';
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.add('hidden');
-                }
+                hideRemoteQr();
                 showCustomAlert('遥控码不可用，请刷新页面重新获取。');
             } else if (data.type === 'code_refreshed') {
                 const oldCode = data.old_code;
@@ -1772,11 +1902,7 @@ function initWebSocket(reconnectCode = null) {
                 console.log('服务器无可分配的遥控码');
                 savedCode = '';
                 yuanchengma = '';
-                const erweimaContainer = document.querySelector('.erweimacontaner');
-                if (erweimaContainer) {
-                    erweimaContainer.classList.add('hidden');
-                }
-                document.getElementById('yuanchengma').textContent = '';
+                hideRemoteQr();
             } else if (data.type === 'ask_has_names') {
                 // 服务端主动询问本机是否已拥有名单，如实应答
                 console.log('收到服务端对本机名单状态的询问');
@@ -2836,6 +2962,10 @@ async function checkCloudListTokenAndImport() {
 // 页面加载时获取遥控码和名单
 window.addEventListener('load', async () => {
     document.body.classList.add('fade-in');
+    if (isDesktopApp()) {
+        const loadingText = document.querySelector('.loading-text');
+        if (loadingText) loadingText.textContent = '正在加载...';
+    }
     // 显示加载遮罩
     showLoadingOverlay(true);
 
@@ -2843,7 +2973,7 @@ window.addEventListener('load', async () => {
     checkLocalStorageEnabled();
 
     // 尝试从本地存储加载数据
-    const hasLocalData = loadFromLocalStorage();
+    let hasLocalData = loadFromLocalStorage();
 
     // 检查 URL 中是否有 cloud_list_token 参数（从云名单导入）
     const cloudListToken = await checkCloudListTokenAndImport();
@@ -2864,7 +2994,39 @@ window.addEventListener('load', async () => {
         duquXingming();
     }
 
+    // 本地应用模式：非云名单/非 token 导入时，优先恢复本地 EasyCore 中当前激活的本地名单
+    if (isDesktopApp() && !cloudListToken && !token && !(listSourceMode === 'cloud' && currentCloudList)) {
+        const loadedDesktopLocal = await loadActiveLocalListFromEasyCore();
+        if (loadedDesktopLocal) hasLocalData = true;
+    }
+
     initWebSocket();
+
+    // 本地应用模式：云端 WS 长时间拿不到 code 时不要卡在加载遮罩
+    if (isDesktopApp()) {
+        setTimeout(() => {
+            if (yuanchengma) return;
+            showLoadingOverlay(false);
+            updateConnectionStatus(false);
+            if (!isNamesLoaded) {
+                const modal = document.getElementById('nameSelectModal');
+                if (modal && !modal.classList.contains('show')) showNameSelectModal();
+            }
+        }, 4500);
+        const manualOption = document.getElementById('manualInputOption');
+        if (manualOption) {
+            const titleEl = manualOption.querySelector('.option-text');
+            const descEl = manualOption.querySelector('.option-desc');
+            if (titleEl) titleEl.textContent = '本地名单';
+            if (descEl) descEl.textContent = '管理并使用保存在本机的名单';
+        }
+        const inputBtn = document.getElementById('inputNameListBtn');
+        if (inputBtn) inputBtn.title = '本地名单';
+        const inputTip = document.querySelector('.input-name-list-container .tooltip-bubble');
+        if (inputTip) inputTip.textContent = '本地名单';
+        const userTip = document.querySelector('.user-avatar-tooltip');
+        if (userTip) userTip.textContent = '账号中心';
+    }
     document.addEventListener('keydown', handleKeyDown);
 
     // 初始化设置功能（在名单加载完成后）
@@ -2966,6 +3128,10 @@ function initNameSelectModal() {
 
     if (qrcodeOption) {
         qrcodeOption.addEventListener('click', () => {
+            if (!yuanchengma) {
+                showCustomAlert('当前未获取到遥控码，请等待服务器连接后再试。');
+                return;
+            }
             hideNameSelectModal();
             setTimeout(() => showQrModal(), 300);
         });
@@ -3216,9 +3382,13 @@ function initUserAvatar() {
     const closeUserInfoBtn = document.getElementById('closeUserInfoBtn');
     const userLogoutBtn = document.getElementById('userLogoutBtn');
     
-    // 点击头像切换弹窗
+    // 点击头像切换弹窗（本地应用模式直接打开 EasyCore 账户中心模态窗口）
     if (userAvatarContainer) {
         userAvatarContainer.addEventListener('click', () => {
+            if (isDesktopApp()) {
+                openDesktopAccountModal();
+                return;
+            }
             if (userInfoModal.classList.contains('show')) {
                 hideUserInfoModal();
             } else {
@@ -4388,6 +4558,11 @@ async function sortNamesByPinyin(names) {
 
 // 打开编辑名单弹窗
 async function openEditNamesModal() {
+    // 本地应用模式：打开独立的「本地名单」模态窗口
+    if (isDesktopApp()) {
+        openDesktopLocalListsModal();
+        return;
+    }
     // 先用当前内存顺序铺一版，避免等网络的那几百毫秒里面板是空的
     renderEditNameCards(xingming);
 

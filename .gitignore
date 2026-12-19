@@ -36,3 +36,11 @@ EasyCore/**
 !EasyCore/public/
 !EasyCore/public/**
 !EasyCore/requirements.txt
+
+EasyClassDesktop/
+
+files/
+
+# 姓名性别分析相关仓库（独立维护，不纳入本仓库）
+name2gender/
+chinese-name-gender-analyse/

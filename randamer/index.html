@@ -3266,6 +3266,177 @@ footer {
     }
 }
 
+/* ===== 背景音乐管理弹窗：用户自行上传音频，不再内置版权音乐 ===== */
+.music-modal {
+    display: none;
+    position: fixed;
+    z-index: 3000;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    background-color: rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+}
+
+.music-modal.show {
+    display: block;
+    opacity: 1;
+    visibility: visible;
+}
+
+.music-modal-content {
+    background-color: #1c1c1c;
+    margin: 8vh auto;
+    padding: 24px;
+    border: 2px solid #666;
+    width: 90%;
+    max-width: 500px;
+    max-height: 84vh;
+    overflow-y: auto;
+    border-radius: 16px;
+    box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+    animation: slideIn 0.3s;
+    position: relative;
+    z-index: 3001;
+    color: #e8e8e8;
+    font-family: 'Noto Sans SC', sans-serif;
+}
+
+.music-modal-content h3 {
+    color: #45f3ff;
+    text-align: center;
+    margin-bottom: 14px;
+    font-family: "ZCOOL KuaiLe", sans-serif;
+}
+
+.music-modal-desc {
+    color: #9a9a9a;
+    font-size: 0.86em;
+    line-height: 1.6;
+    margin-bottom: 16px;
+}
+
+.music-track-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    border-radius: 10px;
+    background: #141414;
+    border: 1px solid #333;
+    transition: border-color 0.25s ease;
+}
+
+.music-track-row.has-track {
+    border-color: rgba(69, 243, 255, 0.45);
+}
+
+.music-track-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.music-track-title {
+    color: #45f3ff;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.music-track-title small {
+    color: #8f8f8f;
+    font-weight: 400;
+    font-size: 0.78em;
+    margin-left: 4px;
+}
+
+.music-track-status {
+    color: #b5b5b5;
+    font-size: 0.84em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.music-track-row.has-track .music-track-status {
+    color: #e8e8e8;
+}
+
+.music-track-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.music-track-btn {
+    border: none;
+    outline: none;
+    padding: 8px 14px;
+    cursor: pointer;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.86em;
+    font-family: 'Noto Sans SC', sans-serif;
+    transition: background 0.2s, opacity 0.2s;
+}
+
+.music-upload-btn {
+    background: #45f3ff;
+    color: #0a0a0c;
+}
+
+.music-upload-btn:hover:not(:disabled) {
+    background: #35eaff;
+}
+
+.music-remove-btn {
+    background: #3a3a3a;
+    color: #f0f0f0;
+}
+
+.music-remove-btn:hover:not(:disabled) {
+    background: #4a4a4a;
+}
+
+.music-track-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.music-storage-tip {
+    color: #8f8f8f;
+    font-size: 0.78em;
+    line-height: 1.5;
+    word-break: break-all;
+    margin: 4px 2px 14px;
+}
+
+.music-modal-footer {
+    text-align: center;
+}
+
+#musicModalClose {
+    border: none;
+    outline: none;
+    padding: 10px 26px;
+    cursor: pointer;
+    border-radius: 6px;
+    font-weight: 600;
+    background: #45f3ff;
+    color: #1c1c1c;
+    transition: background 0.3s;
+    font-family: 'Noto Sans SC', sans-serif;
+}
+
+#musicModalClose:hover {
+    background: #35eaff;
+}
+
     </style>
 </head>
 
@@ -3368,6 +3539,12 @@ footer {
                     <button id="manage-prefixes-btn" type="button" style="border: none; outline: none; padding: 8px 14px; cursor: pointer; border-radius: 4px; font-weight: 600; background: #45f3ff; color: #0a0a0c; font-family: 'Noto Sans SC', sans-serif; transition: background 0.3s, transform 0.2s;">管理前缀列表</button>
                 </div>
             </div>
+            <div class="setting-item">
+                <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; flex-wrap: wrap; gap: 10px;">
+                    <span class="local-storage-desc" style="margin: 0;">上传并管理背景音乐（等待音乐 / 抽选音乐）</span>
+                    <button id="manage-music-btn" type="button" style="border: none; outline: none; padding: 8px 14px; cursor: pointer; border-radius: 4px; font-weight: 600; background: #45f3ff; color: #0a0a0c; font-family: 'Noto Sans SC', sans-serif; transition: background 0.3s, transform 0.2s;">管理背景音乐</button>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -3384,7 +3561,7 @@ footer {
     <a href="/" class="home-button" title="返回首页"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></a>
 </div>
 
-<!-- 背景音乐：默认关闭。开启时若音频未缓存，球内水位线显示下载进度；播放中展开为胶囊（音量滑杆） -->
+<!-- 背景音乐：默认关闭。内置版权音乐已移除，由用户自行上传（网页端存浏览器本地缓存，桌面端存 EasyClassDesktop 数据目录）；播放中展开为胶囊（音量滑杆） -->
 <div class="music-dock-container" id="musicDockContainer">
     <div class="tooltip-bubble">背景音乐</div>
     <div class="music-dock" id="musicDock">
@@ -3395,6 +3572,39 @@ footer {
         <div class="music-fader">
             <input type="range" id="musicVolume" class="music-range" min="0" max="100" step="1" value="70" aria-label="背景音乐音量">
         </div>
+    </div>
+</div>
+
+<!-- 背景音乐管理弹窗 -->
+<div id="music-modal" class="music-modal" role="dialog" aria-modal="true" aria-labelledby="musicModalTitle">
+    <div class="music-modal-content">
+        <h3 id="musicModalTitle">背景音乐</h3>
+        <p class="music-modal-desc">内置版权音乐已移除，请上传你自己的音频文件（支持 MP3 / WAV / OGG / M4A / AAC / FLAC 等浏览器可播放的格式，单个文件不超过 200 MB）。</p>
+        <div class="music-track-row" data-role="idle">
+            <div class="music-track-info">
+                <div class="music-track-title">等待音乐 <small>等待抽取时循环播放</small></div>
+                <div class="music-track-status" id="musicStatusIdle">未上传</div>
+            </div>
+            <div class="music-track-actions">
+                <button type="button" class="music-track-btn music-upload-btn" data-music-pick="idle">选择文件</button>
+                <button type="button" class="music-track-btn music-remove-btn" data-music-remove="idle">移除</button>
+            </div>
+        </div>
+        <div class="music-track-row" data-role="draw">
+            <div class="music-track-info">
+                <div class="music-track-title">抽选音乐 <small>开始抽取时从头播放</small></div>
+                <div class="music-track-status" id="musicStatusDraw">未上传</div>
+            </div>
+            <div class="music-track-actions">
+                <button type="button" class="music-track-btn music-upload-btn" data-music-pick="draw">选择文件</button>
+                <button type="button" class="music-track-btn music-remove-btn" data-music-remove="draw">移除</button>
+            </div>
+        </div>
+        <p class="music-storage-tip" id="musicStorageTip"></p>
+        <div class="music-modal-footer">
+            <button type="button" id="musicModalClose">完成</button>
+        </div>
+        <input type="file" id="musicFileInput" accept="audio/*,.mp3,.wav,.ogg,.oga,.m4a,.aac,.flac,.opus,.webm" style="display:none">
     </div>
 </div>
 
@@ -3904,7 +4114,7 @@ window.onload = function() {
 
 
     <script src="./js/script.js?v=202611181205"></script>
-    <script src="./js/music.js?v=202611181245"></script>
+    <script src="./js/music.js?v=202612201200"></script>
 </body>
 
 </html>

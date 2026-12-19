@@ -426,17 +426,8 @@
                         <polyline points="10 17 15 12 10 7"></polyline>
                         <line x1="15" y1="12" x2="3" y2="12"></line>
                     </svg>
-                    使用账号密码登录
+                    账号密码登录
                 </a>
-                <button class="btn btn-secondary" type="button" id="deviceAuthEntry">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <rect x="2" y="4" width="20" height="14" rx="2"></rect>
-                        <line x1="8" y1="21" x2="16" y2="21"></line>
-                        <line x1="12" y1="18" x2="12" y2="21"></line>
-                    </svg>
-                    使用其他设备授权
-                </button>
                 <button class="btn btn-secondary" type="button" id="subUserEntry">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -446,6 +437,15 @@
                         <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
                     </svg>
                     子用户登录
+                </button>
+                <button class="btn btn-secondary" type="button" id="deviceAuthEntry">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="2" y="4" width="20" height="14" rx="2"></rect>
+                        <line x1="8" y1="21" x2="16" y2="21"></line>
+                        <line x1="12" y1="18" x2="12" y2="21"></line>
+                    </svg>
+                    其他设备授权登录
                 </button>
                 <p class="login-hint">
                     在另一台已经登录 EasyCore 的设备上打开控制台，点击「授权其他设备」，
@@ -488,6 +488,26 @@
     </div>
 
     <script>
+    /* 桌面端登录流程：URL 带 desktop_flow 时，SSO 入口与后续登录方式都要携带它，
+       登录成功后由后端签发一次性授权码并回跳本地 EasyCore 回调。 */
+    (function () {
+        'use strict';
+        var flow = '';
+        try {
+            flow = new URLSearchParams(window.location.search).get('desktop_flow') || '';
+        } catch (e) { flow = ''; }
+        window.__EC_DESKTOP_FLOW__ = flow;
+        if (flow) {
+            var ssoLink = document.querySelector('#login-choices a.btn-primary[href*="/login/sso"]');
+            if (ssoLink) {
+                ssoLink.setAttribute('href', '/easycore/login/sso?desktop_flow=' + encodeURIComponent(flow));
+            }
+            // 桌面登录流程中隐藏返回云端首页入口
+            var homeLink = document.querySelector('.home-link');
+            if (homeLink) { homeLink.style.display = 'none'; }
+        }
+    })();
+
     /* 设备授权登录（6 位验证码）。
      *
      * 只做两件事：申请码 → 每秒轮询；拿到 approved 就 location.replace 到控制台。
@@ -573,10 +593,12 @@
             if (!document.body.contains(view)) { stopTimers(); return; }
             if (remainingSeconds() <= 0) { tick(); return; }
 
+            var pollPayload = { code: state.code, token: state.token };
+            if (window.__EC_DESKTOP_FLOW__) { pollPayload.desktop_flow = window.__EC_DESKTOP_FLOW__; }
             fetch(API_POLL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ code: state.code, token: state.token })
+                body: JSON.stringify(pollPayload)
             }).then(function (res) {
                 return res.json();
             }).then(function (data) {
@@ -705,10 +727,12 @@
             submitBtn.disabled = true;
             errorEl.hidden = true;
             try {
+                var loginPayload = { username: username, password: password };
+                if (window.__EC_DESKTOP_FLOW__) { loginPayload.desktop_flow = window.__EC_DESKTOP_FLOW__; }
                 var res = await fetch(API_LOGIN, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username: username, password: password })
+                    body: JSON.stringify(loginPayload)
                 });
                 var data = await res.json().catch(function () { return {}; });
                 if (!res.ok || !data.success) {
@@ -740,6 +764,18 @@
                 if (e.key === 'Enter') { e.preventDefault(); doLogin(); }
             });
         });
+    })();
+
+    /* 桌面端按登录方式直达：view=subuser 直接展开子用户登录表单，view=device 直接进入设备授权验证码 */
+    (function () {
+        'use strict';
+        var view = '';
+        try { view = new URLSearchParams(window.location.search).get('view') || ''; } catch (e) { view = ''; }
+        if (view !== 'subuser' && view !== 'device') { return; }
+        setTimeout(function () {
+            var btn = document.getElementById(view === 'subuser' ? 'subUserEntry' : 'deviceAuthEntry');
+            if (btn) { btn.click(); }
+        }, 0);
     })();
     </script>
 </body>

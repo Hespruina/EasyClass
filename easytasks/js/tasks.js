@@ -5,12 +5,48 @@
  * 网络与实时同步在 cloud.js。
  */
 let taskListCache = [];
-let createTaskSource = 'manual';   // 'manual' | 'cloud'
-// 新建时若名单来自云名单，记下它的 id：建任务时一起提交，让这个任务**跟随**那份名单
-// （名单增删人后台同步，进度与星级按姓名保留）。手动输入时为 null。
+let taskListOverviewData = { tasks: [], summary: {}, fastest: [], slowest: [] };
+let taskSourceFilter = 'all';      // 桌面端：'all' | 'local' | 'cloud'
+let createTaskSource = 'manual';   // 'manual' | 'cloud'（cloud 表示从名单选择）
+// 桌面端：新建任务保存到哪个数据源（'local' | 'cloud'）；非桌面端固定 cloud
+let createTaskTargetSource = 'cloud';
+// 新建时若名单来自名单列表，记下它的 {source,id}：建任务时解析绑定后一起提交
+let createTaskListEntry = null;
+// 非桌面端旧流程：名单 id
 let createTaskListId = null;
+let editTaskSource = 'cloud';
 let currentTaskName = '';
+let currentTaskSource = null;
 let taskListRefreshTimer = null;
+
+function sourceDisplayName(source) {
+    return source === 'local' ? '本地' : '云端';
+}
+
+function parseListBindingValue(value) {
+    if (!value) return null;
+    const text = String(value);
+    const idx = text.indexOf(':');
+    if (idx <= 0) return null;
+    const source = text.slice(0, idx);
+    if (source !== 'local' && source !== 'cloud') return null;
+    const rawId = text.slice(idx + 1);
+    if (!rawId) return null;
+    const num = parseInt(rawId, 10);
+    const id = (!isNaN(num) && String(num) === rawId) ? num : rawId;
+    return { source: source, id: id };
+}
+
+function encodeListBindingValue(entry) {
+    if (!entry || entry.id == null) return '';
+    return (entry.source === 'local' ? 'local' : 'cloud') + ':' + entry.id;
+}
+
+function getCreateTargetSource() {
+    if (!isDesktopApp()) return 'cloud';
+    if (createTaskTargetSource === 'cloud' && !isDesktopCloudAvailable()) return 'local';
+    return createTaskTargetSource === 'local' ? 'local' : 'cloud';
+}
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
@@ -36,8 +72,11 @@ function defaultTaskName() {
 // ==================== 任务列表 ====================
 
 async function bootstrapTasks() {
-    // 桌面端：先等本地/云端模式初选完成，再开始数据请求与 WebSocket 建连
+    // 桌面端：等待适配层就绪，再按云端可用性选择列表 WS 的活动数据源
     if (typeof waitDesktopReady === 'function') await waitDesktopReady();
+    if (isDesktopApp() && window.ECDesktop && typeof window.ECDesktop.setActiveSource === 'function') {
+        window.ECDesktop.setActiveSource(isDesktopCloudAvailable() ? 'cloud' : 'local');
+    }
     // 第一个云端请求必须单独先跑完：/api/tasks 会在无会话时开游客账号
     // 并下发 Cookie。等它回来再发其它请求，避免并发各建一个游客导致数据错号。
     await refreshTaskList();
@@ -45,14 +84,74 @@ async function bootstrapTasks() {
     CloudSync.connect(null);        // 任务列表页订阅「任务变化」
 }
 
+function mergeTaskOverviewData(localRes, cloudRes, mergedTasks) {
+    const datas = [];
+    if (localRes && localRes.ok && localRes.data) datas.push(localRes.data);
+    if (cloudRes && cloudRes.ok && cloudRes.data) datas.push(cloudRes.data);
+    if (datas.length === 1) {
+        return Object.assign({}, datas[0], { tasks: mergedTasks });
+    }
+    if (datas.length === 0) {
+        return { tasks: mergedTasks, summary: {}, fastest: [], slowest: [] };
+    }
+    const summary = {
+        task_count: mergedTasks.length,
+        fully_completed_tasks: 0,
+        students_all_completed: 0,
+        students_none: 0
+    };
+    let fast = [];
+    let slow = [];
+    datas.forEach(function (d) {
+        const s = d.summary || {};
+        summary.fully_completed_tasks += Number(s.fully_completed_tasks) || 0;
+        summary.students_all_completed += Number(s.students_all_completed) || 0;
+        summary.students_none += Number(s.students_none) || 0;
+        if (Array.isArray(d.fastest)) fast = fast.concat(d.fastest);
+        if (Array.isArray(d.slowest)) slow = slow.concat(d.slowest);
+    });
+    fast.sort(function (a, b) { return (Number(b.progress) || 0) - (Number(a.progress) || 0); });
+    slow.sort(function (a, b) { return (Number(a.progress) || 0) - (Number(b.progress) || 0); });
+    return { tasks: mergedTasks, summary: summary, fastest: fast.slice(0, 5), slowest: slow.slice(0, 5) };
+}
+
 async function refreshTaskList() {
     const empty = document.getElementById('taskEmpty');
     const error = document.getElementById('taskListError');
     try {
+        if (isDesktopApp() && typeof desktopFetchSourceJson === 'function') {
+            await waitDesktopReady();
+            const cloudTask = isDesktopCloudAvailable()
+                ? desktopFetchSourceJson('cloud', 'tasks')
+                : Promise.resolve({ ok: false, status: 0, data: {}, error: '', source: 'cloud', skipped: true });
+            const localTask = desktopFetchSourceJson('local', 'tasks');
+            const results = await Promise.all([localTask, cloudTask]);
+            const localRes = results[0] || { ok: false, status: 0, data: {}, error: '本地数据不可用', source: 'local' };
+            const cloudRes = results[1] || { ok: false, status: 0, data: {}, error: '', source: 'cloud' };
+            const localTasks = localRes.ok && Array.isArray(localRes.data.tasks)
+                ? localRes.data.tasks.map(function (t) { return Object.assign({}, t, { source: 'local' }); })
+                : [];
+            const cloudTasks = cloudRes.ok && Array.isArray(cloudRes.data.tasks)
+                ? cloudRes.data.tasks.map(function (t) { return Object.assign({}, t, { source: 'cloud' }); })
+                : [];
+            if (!localRes.ok && !cloudRes.ok) {
+                throw new Error(localRes.error || cloudRes.error || '加载失败');
+            }
+            taskListCache = localTasks.concat(cloudTasks);
+            taskListOverviewData = mergeTaskOverviewData(localRes, cloudRes, taskListCache);
+            error.classList.add('hidden');
+            renderTaskOverview(taskListOverviewData);
+            renderTaskList(taskListCache);
+            return;
+        }
+        // 非桌面端（云 Web）：保持原云端行为
         const data = await CloudSync.listTasks();
-        taskListCache = Array.isArray(data.tasks) ? data.tasks : [];
+        taskListCache = Array.isArray(data.tasks)
+            ? data.tasks.map(function (t) { return Object.assign({}, t, { source: 'cloud' }); })
+            : [];
+        taskListOverviewData = data;
         error.classList.add('hidden');
-        renderTaskOverview(data);
+        renderTaskOverview(taskListOverviewData);
         renderTaskList(taskListCache);
     } catch (e) {
         empty.classList.add('hidden');
@@ -60,6 +159,17 @@ async function refreshTaskList() {
         if (text) text.textContent = '加载失败：' + e.message;
         error.classList.remove('hidden');
     }
+}
+
+function setTaskSourceFilter(filter) {
+    taskSourceFilter = (filter === 'local' || filter === 'cloud') ? filter : 'all';
+    const bar = document.getElementById('taskSourceFilter');
+    if (bar) {
+        Array.prototype.forEach.call(bar.querySelectorAll('button'), function (btn) {
+            btn.classList.toggle('active', btn.dataset.filter === taskSourceFilter);
+        });
+    }
+    renderTaskList(taskListCache);
 }
 
 // 任务列表页收到 WS 通知后防抖刷新：一次操作可能同时触发多条消息
@@ -127,24 +237,46 @@ function renderTaskList(tasks) {
     const list = document.getElementById('taskList');
     const empty = document.getElementById('taskEmpty');
     list.innerHTML = '';
-    if (!tasks || tasks.length === 0) {
+    const allTasks = Array.isArray(tasks) ? tasks : [];
+    const visibleTasks = taskSourceFilter === 'all'
+        ? allTasks
+        : allTasks.filter(function (t) { return (t.source || 'cloud') === taskSourceFilter; });
+    if (visibleTasks.length === 0) {
         empty.classList.remove('hidden');
         return;
     }
     empty.classList.add('hidden');
 
-    tasks.forEach(function (task, index) {
+    const desktop = isDesktopApp();
+    visibleTasks.forEach(function (task, index) {
+        const taskSource = task.source === 'local' ? 'local' : 'cloud';
         const card = document.createElement('div');
         card.className = 'task-card';
         card.dataset.id = task.id;
+        card.dataset.source = taskSource;
         card.style.animationDelay = Math.min(index, 8) * 0.04 + 's';
 
         const main = document.createElement('div');
         main.className = 'task-card-main';
 
+        const nameRow = document.createElement('div');
+        nameRow.className = 'task-card-name-row';
+        if (desktop) {
+            if (window.ECDesktop && typeof window.ECDesktop.sourceBadgeHtml === 'function') {
+                const badgeWrap = document.createElement('span');
+                badgeWrap.innerHTML = window.ECDesktop.sourceBadgeHtml(taskSource);
+                if (badgeWrap.firstChild) nameRow.appendChild(badgeWrap.firstChild);
+            } else {
+                const badge = document.createElement('span');
+                badge.className = 'ec-source-badge ec-source-' + taskSource;
+                badge.textContent = sourceDisplayName(taskSource);
+                nameRow.appendChild(badge);
+            }
+        }
         const name = document.createElement('div');
         name.className = 'task-card-name';
         name.textContent = task.name || '未命名任务';
+        nameRow.appendChild(name);
 
         const meta = document.createElement('div');
         meta.className = 'task-card-meta';
@@ -176,7 +308,7 @@ function renderTaskList(tasks) {
             '<div class="task-card-progress-track"><i style="width:' +
             progressPercent + '%"></i></div>';
 
-        main.appendChild(name);
+        main.appendChild(nameRow);
         main.appendChild(meta);
         main.appendChild(times);
         main.appendChild(progress);
@@ -192,7 +324,7 @@ function renderTaskList(tasks) {
             btn.addEventListener('click', function (ev) {
                 ev.stopPropagation();
                 if (pair[0] === 'edit') openEditTaskModal(task);
-                else if (pair[0] === 'export') exportTask(task.id, task.name);
+                else if (pair[0] === 'export') exportTask(task.id, task.name, taskSource);
                 else deleteTaskFromList(task);
             });
             actions.appendChild(btn);
@@ -200,7 +332,7 @@ function renderTaskList(tasks) {
 
         card.appendChild(main);
         card.appendChild(actions);
-        card.addEventListener('click', function () { enterTask(task.id); });
+        card.addEventListener('click', function () { enterTask(task.id, taskSource); });
         list.appendChild(card);
     });
 }

@@ -21,8 +21,25 @@ function isDesktopApp() {
     return !!(window.ECDesktop && window.ECDesktop.isDesktop);
 }
 
-function isDesktopLocalMode() {
-    return !!(isDesktopApp() && typeof window.ECDesktop.isLocal === 'function' && window.ECDesktop.isLocal());
+// 桌面端：本地与云端数据并存；云端不可用时仅展示本地数据
+function isDesktopCloudAvailable() {
+    if (!isDesktopApp()) return true;
+    if (typeof window.ECDesktop.isCloudAvailable === 'function') {
+        return !!window.ECDesktop.isCloudAvailable();
+    }
+    return true;
+}
+
+// 桌面端显式来源请求（不受当前活动数据源影响）；非桌面端返回 null
+function desktopFetchSourceJson(source, subpath, init) {
+    if (!isDesktopApp() || typeof window.ECDesktop.fetchSourceJson !== 'function') return null;
+    return window.ECDesktop.fetchSourceJson(source === 'local' ? 'local' : 'cloud', subpath, init);
+}
+
+// 桌面端统一名单；非桌面端返回 null
+function desktopGetUnifiedLists(options) {
+    if (!isDesktopApp() || typeof window.ECDesktop.getUnifiedLists !== 'function') return null;
+    return window.ECDesktop.getUnifiedLists(options || {});
 }
 
 function waitDesktopReady() {
@@ -131,8 +148,16 @@ const CloudSync = (function () {
         return deviceId;
     }
 
-    function seqKey() { return SEQ_PREFIX + (taskId == null ? 'list' : taskId); }
-    function outboxKey() { return OUTBOX_PREFIX + (taskId == null ? 'list' : taskId); }
+    // 桌面端本地项目与云端项目可能使用相同的数字 id：按活动数据源隔离本地缓存键
+    function sourceKeyPrefix() {
+        if (typeof isDesktopApp === 'function' && isDesktopApp() && window.ECDesktop &&
+            typeof window.ECDesktop.getActiveSource === 'function') {
+            return window.ECDesktop.getActiveSource() === 'local' ? 'local.' : 'cloud.';
+        }
+        return '';
+    }
+    function seqKey() { return SEQ_PREFIX + sourceKeyPrefix() + (taskId == null ? 'list' : taskId); }
+    function outboxKey() { return OUTBOX_PREFIX + sourceKeyPrefix() + (taskId == null ? 'list' : taskId); }
 
     function loadSeq() {
         try {

@@ -35,3 +35,4 @@ EasyCore/**
 # 但放行 public 目录及其内容
 !EasyCore/public/
 !EasyCore/public/**
+!EasyCore/requirements.txt

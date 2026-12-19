@@ -4,7 +4,7 @@
  * ========================================================================== */
 
 import {
-  GROUP_COLORS, SEAT, editMode, gpTitle, groupPanel, groupPanelBody, groupSeq, groups,
+  DESKTOP, GROUP_COLORS, SEAT, editMode, gpTitle, groupPanel, groupPanelBody, groupSeq, groups,
   highlightedGroupId, manualActions, manualGroupBtn, manualSelected, seats, setGroupSeq, setGroups,
   setHighlightedGroupId, setManualGrouping, world
 } from './state.js';
@@ -140,7 +140,9 @@ import { closeNamePicker } from './swap.js';
       groupPanelBody.innerHTML = '<div class="gp-empty">还没有小组。<br>'
         + (editMode
             ? '编辑模式下：框选若干座位 → 点「设为小组」，或点「手动建组」逐个选中后点「完成」。'
-            : '请到 EasyCore 控制台点这个座位表的「编辑」来建立小组。')
+            : (DESKTOP
+                ? '请返回座位表列表，点这个座位表的「编辑格局」来建立小组。'
+                : '请到 EasyCore 控制台点这个座位表的「编辑」来建立小组。'))
         + '</div>';
       return;
     }

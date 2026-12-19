@@ -400,6 +400,10 @@
     color: var(--toggle-option-active-color);
     font-weight: 700;
 }
+.task-mode-tab:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 .task-steps-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .task-steps-label { font-size: 12px; color: var(--text-dim); }
 .task-step-quick {

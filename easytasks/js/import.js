@@ -17,9 +17,9 @@ function getCurrentUrl() {
 
 // 从易点名导入：跳到 randamer 的分享页，回来时 URL 带 names_get_token
 function importFromRandamer() {
-    // 桌面本地模式无法使用云端易点名导入：优雅降级提示，不整页跳转到外部地址
-    if (typeof isDesktopLocalMode === 'function' && isDesktopLocalMode()) {
-        showCustomAlert('本地模式暂不支持从易点名导入名单，请手动输入或在「选择本地名单」中使用本地名单');
+    // 桌面端云端不可用时无法使用云端易点名导入：优雅降级提示，不整页跳转到外部地址
+    if (typeof isDesktopApp === 'function' && isDesktopApp() && !isDesktopCloudUsable()) {
+        showCustomAlert('云端暂不可用，无法从易点名导入名单，请手动输入或选择本地名单');
         return;
     }
     const randamerApiUrl = 'https://easyclass.zhrhello.top/randamer/api.html';
@@ -54,11 +54,29 @@ async function checkImportTokenAndOpenCreate() {
     if (!cloudToken && !randamerToken) return false;
 
     clearImportTokenFromUrl();
+    const desktop = typeof isDesktopApp === 'function' && isDesktopApp();
+    if (desktop && !isDesktopCloudUsable()) {
+        showCustomAlert('云端暂不可用，无法导入名单');
+        return false;
+    }
     try {
-        const url = cloudToken
-            ? CloudSync.apiBaseForImport('api/cloud-lists/get_names?token=' + encodeURIComponent(cloudToken))
-            : CloudSync.apiBaseForImport('api/randamer/get_names?token=' + encodeURIComponent(randamerToken));
-        const names = await fetchNamesByToken(url);
+        let names;
+        if (desktop) {
+            const subpath = cloudToken
+                ? 'cloud-lists/get_names?token=' + encodeURIComponent(cloudToken)
+                : 'randamer/get_names?token=' + encodeURIComponent(randamerToken);
+            const res = await desktopFetchSourceJson('cloud', subpath);
+            if (!res || !res.ok) throw new Error((res && res.error) || '获取名单失败');
+            const data = res.data || {};
+            if (!Array.isArray(data.names)) throw new Error('名单数据格式错误');
+            if (data.names.length === 0) throw new Error('名单为空');
+            names = data.names;
+        } else {
+            const url = cloudToken
+                ? CloudSync.apiBaseForImport('api/cloud-lists/get_names?token=' + encodeURIComponent(cloudToken))
+                : CloudSync.apiBaseForImport('api/randamer/get_names?token=' + encodeURIComponent(randamerToken));
+            names = await fetchNamesByToken(url);
+        }
         openCreateTaskModal(names);
         switchCreateSource('manual');
         showCustomAlert('已导入 ' + names.length + ' 人，请确认后创建任务', '导入成功');
@@ -78,11 +96,36 @@ async function checkTokenAndImport() { return false; }
 async function readCreateTaskNames() {
     if (createTaskSource === 'cloud') {
         const select = document.getElementById('createTaskCloudList');
-        const listId = select ? select.value : '';
-        if (!listId) { showCustomAlert('请选择一份云名单'); return null; }
+        const listValue = select ? select.value : '';
+        if (!listValue) {
+            showCustomAlert(isDesktopApp() ? '请选择一份名单' : '请选择一份云名单');
+            return null;
+        }
+        if (isDesktopApp()) {
+            const entry = parseListBindingValue(listValue);
+            if (!entry) { showCustomAlert('请选择一份名单'); return null; }
+            const targetSource = getCreateTargetSource();
+            if (targetSource === 'cloud' && entry.source === 'local') {
+                showCustomAlert('云端任务只能绑定云名单');
+                return null;
+            }
+            const res = await desktopFetchSourceJson(entry.source, 'lists/' + encodeURIComponent(entry.id));
+            if (!res || !res.ok) {
+                showCustomAlert((entry.source === 'cloud' ? '读取云名单失败：' : '读取本地名单失败：') +
+                    ((res && res.error) || '名单不存在'));
+                return null;
+            }
+            const items = Array.isArray(res.data && res.data.items) ? res.data.items : [];
+            const names = items.map(i => i.name).filter(Boolean);
+            if (names.length === 0) { showCustomAlert('该名单还没有名字'); return null; }
+            // 记下名单来源与 id：建任务时通过 resolveListBinding 解析绑定 id
+            createTaskListEntry = { source: entry.source, id: entry.id };
+            createTaskListId = null;
+            return names;
+        }
         let data;
         try {
-            data = await CloudSync.api('api/lists/' + encodeURIComponent(listId));
+            data = await CloudSync.api('api/lists/' + encodeURIComponent(listValue));
         } catch (e) {
             showCustomAlert('读取云名单失败：' + e.message);
             return null;
@@ -91,10 +134,11 @@ async function readCreateTaskNames() {
         const names = items.map(i => i.name).filter(Boolean);
         if (names.length === 0) { showCustomAlert('该名单还没有名字'); return null; }
         // 记下名单 id：建任务时一起提交，让这个任务跟随这份名单（名单改这里自动同步）
-        createTaskListId = parseInt(listId, 10) || null;
+        createTaskListId = parseInt(listValue, 10) || null;
         return names;
     }
     createTaskListId = null;
+    createTaskListEntry = null;
     const textarea = document.getElementById('createTaskNames');
     const text = textarea ? textarea.value.trim() : '';
     const names = text.split('\n').map(n => n.trim()).filter(Boolean);

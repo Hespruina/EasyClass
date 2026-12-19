@@ -4,9 +4,9 @@
  * ========================================================================== */
 
 import {
-  SEAT, listItems, nameBySeatId, namePicker, npBody, npSearch, npSub, npTitle, pickedSeat,
-  pickerSeat, seatFlying, seats, setNameBySeatId, setNpCurrent, setPickerSeat, setSeatFlying,
-  setSwapSourceSeat, swapSourceSeat, writePickedSeat
+  DESKTOP, SEAT, chart, listItems, nameBySeatId, namePicker, npBody, npSearch, npSub, npTitle,
+  pickedSeat, pickerSeat, seatFlying, seats, setNameBySeatId, setNpCurrent, setPickerSeat,
+  setSeatFlying, setSwapSourceSeat, swapSourceSeat, writePickedSeat
 } from './state.js';
 import { paintSeat, updateSeatCountHint } from './seat.js';
 import { closeGroupPanel } from './group.js';
@@ -17,7 +17,7 @@ import { saveArrangement } from './arrange.js';
   /* ================================================================
    *  手动排座（仅排座模式）
    *  点座位 →「手动选择名字」/「与其他同学换座」/「移出座位」
-   *  每次改动立即保存到云端（提交期间底部提示区显示转圈）
+   *  每次改动立即保存到当前表所属来源（提交期间底部提示区显示转圈）
    * ================================================================ */
 
   export function seatNameOf(seat) { return nameBySeatId.get(seat.id) || ''; }
@@ -258,7 +258,8 @@ import { saveArrangement } from './arrange.js';
   export async function clearAllNames() {
     const seated = seats.filter(s => seatNameOf(s)).length;
     if (!seated) { toast('现在没有任何已排座的名字', true); return; }
-    if (!window.confirm('确定要清空全部 ' + seated + ' 个座位上的名字吗？\n（清空结果会立即保存到云端）')) return;
+    const saveTarget = (DESKTOP && chart && chart.source === 'local') ? '本地' : '云端';
+    if (!window.confirm('确定要清空全部 ' + seated + ' 个座位上的名字吗？\n（清空结果会立即保存到' + saveTarget + '）')) return;
 
     cancelSwap(true);
     closeNamePicker();

@@ -14,13 +14,26 @@ async function fetchUserInfo() {
     const accountLoggedIn = document.getElementById('accountLoggedIn');
     const accountLoggedOut = document.getElementById('accountLoggedOut');
     const cloudListSection = document.getElementById('cloudListSection');
-    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+    const desktop = typeof isDesktopApp === 'function' && isDesktopApp();
+    const cloudOk = !desktop || isDesktopCloudUsable();
     
     if (accountLoading) accountLoading.classList.remove('hidden');
     if (accountLoggedIn) accountLoggedIn.classList.add('hidden');
     if (accountLoggedOut) accountLoggedOut.classList.add('hidden');
-    // 本地模式名单不依赖登录态，不清空/隐藏名单区域
-    if (cloudListSection && !localMode) cloudListSection.classList.add('hidden');
+    if (cloudListSection) {
+        if (desktop) cloudListSection.classList.remove('hidden');
+        else cloudListSection.classList.add('hidden');
+    }
+    if (desktop && !cloudOk) {
+        // 云端不可用：不请求云端账号信息，保留账号与本地名单管理入口
+        isLoggedIn = false;
+        isGuest = false;
+        currentUser = null;
+        if (accountLoading) accountLoading.classList.add('hidden');
+        updateAccountUI();
+        if (typeof fetchAndRenderCloudLists === 'function') fetchAndRenderCloudLists();
+        return;
+    }
     
     try {
         const response = await fetch(getEasyCoreApiPath() + 'api/user/info', {
@@ -55,8 +68,8 @@ async function fetchUserInfo() {
         updateAccountUI();
     }
 
-    // 已登录（含游客）或桌面本地模式：渲染名单列表；本地模式始终可用
-    if (isLoggedIn || (typeof isDesktopLocalMode === 'function' && isDesktopLocalMode())) {
+    // 已登录（含游客）或桌面端：渲染云名单区域（桌面端云端不可用时由渲染函数降级提示）
+    if (isLoggedIn || desktop) {
         fetchAndRenderCloudLists();
     }
 }
@@ -71,14 +84,18 @@ function updateAccountUI() {
     const accountEmail = document.getElementById('accountEmail');
     const saveCloudNamesBtn = document.getElementById('saveCloudNamesBtn');
     const accountLogoutBtn = document.getElementById('accountLogoutBtn');
-    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+    const desktop = typeof isDesktopApp === 'function' && isDesktopApp();
+    const cloudOk = !desktop || isDesktopCloudUsable();
     
     if (accountLoading) accountLoading.classList.add('hidden');
     
     if (isLoggedIn && currentUser) {
         if (accountLoggedIn) accountLoggedIn.classList.remove('hidden');
         if (accountLoggedOut) accountLoggedOut.classList.add('hidden');
-        if (saveCloudNamesBtn) saveCloudNamesBtn.classList.remove('hidden');
+        if (saveCloudNamesBtn) {
+            if (!desktop || cloudOk) saveCloudNamesBtn.classList.remove('hidden');
+            else saveCloudNamesBtn.classList.add('hidden');
+        }
         
         if (isGuest) {
             // 游客模式：名称/邮箱 + 登录注册引导
@@ -112,12 +129,12 @@ function updateAccountUI() {
         if (accountLoggedIn) accountLoggedIn.classList.add('hidden');
         if (accountLoggedOut) accountLoggedOut.classList.remove('hidden');
         if (saveCloudNamesBtn) {
-            // 本地模式名单保存到本机，不依赖云端登录态
-            if (localMode) saveCloudNamesBtn.classList.remove('hidden');
+            // 桌面端云端可用时仍可直接打开「保存到云名单」（未登录会提示登录）
+            if (desktop && cloudOk) saveCloudNamesBtn.classList.remove('hidden');
             else saveCloudNamesBtn.classList.add('hidden');
         }
     }
-    if (localMode) {
+    if (desktop) {
         const cloudListSection = document.getElementById('cloudListSection');
         if (cloudListSection) cloudListSection.classList.remove('hidden');
     }
@@ -139,9 +156,9 @@ async function handleLogout() {
             updateAccountUI();
             
             const cloudListSection = document.getElementById('cloudListSection');
-            const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
-            if (cloudListSection && !localMode) cloudListSection.classList.add('hidden');
-            if (localMode) fetchAndRenderCloudLists();
+            const desktop = typeof isDesktopApp === 'function' && isDesktopApp();
+            if (cloudListSection && !desktop) cloudListSection.classList.add('hidden');
+            if (desktop) fetchAndRenderCloudLists();
             
             showCustomAlert('已成功登出', '提示');
         } else {
@@ -170,6 +187,20 @@ function handleLogin() {
 // 获取云名单列表
 async function fetchCloudLists() {
     try {
+        if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+            if (!isDesktopCloudUsable()) {
+                return { success: false, error: '云端暂不可用' };
+            }
+            const res = await desktopFetchSourceJson('cloud', 'cloud-lists/list');
+            if (!res || !res.ok) {
+                return { success: false, error: (res && res.error) || '获取云名单失败' };
+            }
+            const desktopData = res.data;
+            if (!desktopData || typeof desktopData !== 'object') {
+                return { success: false, error: '数据格式无效' };
+            }
+            return desktopData;
+        }
         const url = getEasyCoreApiPath() + 'api/cloud-lists/list';
         console.log('请求云名单列表:', url);
         
@@ -220,6 +251,18 @@ async function fetchAndRenderCloudLists() {
     if (!container || !emptyState || !cloudListSection) {
         console.error('fetchAndRenderCloudLists: 找不到必要的 DOM 元素');
         return;
+    }
+    if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+        cloudListSection.classList.remove('hidden');
+        emptyState.classList.add('hidden');
+        if (!isDesktopCloudUsable()) {
+            container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">云端暂不可用，仅本地数据可用</div>';
+            return;
+        }
+        if (typeof isLoggedIn !== 'undefined' && !isLoggedIn) {
+            container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">登录后可查看和管理云名单</div>';
+            return;
+        }
     }
     
     // 重置 UI 状态
@@ -337,22 +380,33 @@ async function selectCloudList(listId, button) {
     console.log('开始导入云名单, listId:', listId);
     
     try {
-        const pickUrl = getEasyCoreApiPath() + 'api/cloud-lists/pick?list_id=' + encodeURIComponent(listId);
-        console.log('请求pick API:', pickUrl);
-        
-        const response = await fetch(pickUrl, {
-            method: 'GET',
-            credentials: 'include'
-        });
-        
-        console.log('pick API响应状态:', response.status);
-        
-        if (!response.ok) {
-            throw new Error('选择名单失败 (HTTP ' + response.status + ')');
+        let data;
+        if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+            if (!isDesktopCloudUsable()) {
+                throw new Error('云端暂不可用');
+            }
+            const res = await desktopFetchSourceJson('cloud',
+                'cloud-lists/pick?list_id=' + encodeURIComponent(listId));
+            if (!res || !res.ok) throw new Error((res && res.error) || '选择名单失败');
+            data = res.data || {};
+        } else {
+            const pickUrl = getEasyCoreApiPath() + 'api/cloud-lists/pick?list_id=' + encodeURIComponent(listId);
+            console.log('请求pick API:', pickUrl);
+            
+            const response = await fetch(pickUrl, {
+                method: 'GET',
+                credentials: 'include'
+            });
+            
+            console.log('pick API响应状态:', response.status);
+            
+            if (!response.ok) {
+                throw new Error('选择名单失败 (HTTP ' + response.status + ')');
+            }
+            
+            data = await response.json();
+            console.log('pick API返回数据:', data);
         }
-        
-        const data = await response.json();
-        console.log('pick API返回数据:', data);
         
         if (!data.token) {
             throw new Error('未获取到token');
@@ -378,16 +432,27 @@ async function selectCloudList(listId, button) {
 // 通过token导入云名单
 async function importCloudListByToken(token) {
     try {
-        const response = await fetch(getEasyCoreApiPath() + 'api/cloud-lists/get_names?token=' + token, {
-            method: 'GET',
-            credentials: 'include'
-        });
-        
-        if (!response.ok) {
-            throw new Error('获取名单失败');
+        let data;
+        if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+            if (!isDesktopCloudUsable()) {
+                throw new Error('云端暂不可用');
+            }
+            const res = await desktopFetchSourceJson('cloud',
+                'cloud-lists/get_names?token=' + encodeURIComponent(token));
+            if (!res || !res.ok) throw new Error((res && res.error) || '获取名单失败');
+            data = res.data || {};
+        } else {
+            const response = await fetch(getEasyCoreApiPath() + 'api/cloud-lists/get_names?token=' + token, {
+                method: 'GET',
+                credentials: 'include'
+            });
+            
+            if (!response.ok) {
+                throw new Error('获取名单失败');
+            }
+            
+            data = await response.json();
         }
-        
-        const data = await response.json();
         
         if (!data.names || !Array.isArray(data.names)) {
             throw new Error('数据格式错误');
@@ -466,31 +531,32 @@ function initTabs() {
 
 // ==================== 桌面端（EasyClassDesktop）适配 ====================
 
-function applyDesktopModeUI() {
+// 桌面端 UI 适配：本地与云端并存，不提供模式切换；保留账号管理与本地/云名单入口
+function applyDesktopUI() {
     if (typeof isDesktopApp !== 'function' || !isDesktopApp()) return;
-    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+    const cloudOk = isDesktopCloudUsable();
 
     const title = document.getElementById('cloudListTitle');
-    if (title) title.textContent = localMode ? '本地名单' : '云名单导入';
+    if (title) title.textContent = '名单管理';
     const emptyTitle = document.getElementById('cloudListEmptyTitle');
-    if (emptyTitle) emptyTitle.textContent = localMode ? '暂无本地名单' : '暂无云名单';
+    if (emptyTitle) emptyTitle.textContent = '暂无云名单';
     const emptyDesc = document.getElementById('cloudListEmptyDesc');
-    if (emptyDesc) emptyDesc.textContent = localMode ? '点击下方「管理本地名单」创建' : '请先在云端创建名单';
+    if (emptyDesc) emptyDesc.textContent = '可在云端创建名单，或点击下方「管理本地名单」创建本地名单';
 
+    const cloudListSection = document.getElementById('cloudListSection');
+    if (cloudListSection) cloudListSection.classList.remove('hidden');
     const manageBtn = document.getElementById('manageLocalListsBtn');
-    if (manageBtn) manageBtn.classList.toggle('hidden', !localMode);
+    if (manageBtn) manageBtn.classList.remove('hidden');
     const consoleBtn = document.getElementById('desktopOpenConsoleBtn');
     if (consoleBtn) consoleBtn.classList.remove('hidden');
     const createManageBtn = document.getElementById('createManageLocalListsBtn');
-    if (createManageBtn) createManageBtn.classList.toggle('hidden', !localMode);
+    if (createManageBtn) createManageBtn.classList.remove('hidden');
 
     const sourceTab = document.getElementById('createSourceCloud');
-    if (sourceTab) sourceTab.textContent = localMode ? '选择本地名单' : '选择云名单';
+    if (sourceTab) sourceTab.textContent = '选择名单';
     const cloudHint = document.getElementById('createCloudHint');
     if (cloudHint) {
-        cloudHint.textContent = localMode
-            ? '本地名单来自应用内「管理本地名单」。任务会绑定并跟随该名单变化。'
-            : '云名单来自 EasyCore 账号（游客也能用）。创建时会复制名单快照，之后改动名单不影响已有任务。';
+        cloudHint.textContent = '可选择本地名单或云名单；本地任务绑定云名单时会复制为本地名单快照。';
     }
     const editGroup = document.getElementById('editTaskListGroup');
     if (editGroup) editGroup.classList.remove('hidden');
@@ -498,28 +564,40 @@ function applyDesktopModeUI() {
     if (editSub) editSub.textContent = '修改任务名称与完成方式，可重新绑定名单。学生名单与进度请在任务页的「编辑名单」中调整。';
     const editHint = document.getElementById('editTaskListHint');
     if (editHint) {
-        editHint.textContent = localMode
-            ? '可选择一份本地名单绑定任务（跟随名单变化）；选择「不绑定」则只保存当前名单快照。'
-            : '可选择一份云名单绑定任务（跟随名单变化）；选择「不绑定」则只保存当前名单快照。';
+        editHint.textContent = '可选择名单绑定任务（跟随名单变化）；选择「不绑定」则只保存当前名单快照。';
     }
     const emptyDescMain = document.getElementById('taskEmptyDesc');
     if (emptyDescMain) {
-        emptyDescMain.innerHTML = localMode
-            ? '点击「新建任务」创建第一个任务。<br>名单、进度与评分全部保存在本机，离线可用。'
-            : '点击「新建任务」创建第一个任务。<br>名单、进度与评分全部保存在云端，同一账号多设备实时同步。';
+        emptyDescMain.innerHTML = '点击「新建任务」创建第一个任务。<br>任务可保存到云端或本地，本地与云端任务都会在这里列出。';
     }
     const syncStatus = document.getElementById('taskSyncStatus');
-    if (localMode && syncStatus && syncStatus.textContent.indexOf('正在连接云端') !== -1) {
-        syncStatus.textContent = '正在连接本地数据…';
+    if (syncStatus) {
+        if (!cloudOk && typeof desktopCloudStatusSettled !== 'undefined' && desktopCloudStatusSettled &&
+            syncStatus.textContent.indexOf('正在连接云端') !== -1) {
+            syncStatus.textContent = '本地数据已就绪';
+        } else if (cloudOk && syncStatus.textContent === '本地数据已就绪') {
+            syncStatus.textContent = '正在连接云端…';
+        }
     }
+    if (typeof syncCreateTargetUI === 'function') syncCreateTargetUI();
+    if (typeof updateCreateListHint === 'function') updateCreateListHint();
 }
 
 function initDesktopIntegration() {
     if (typeof isDesktopApp !== 'function' || !isDesktopApp()) return;
-    applyDesktopModeUI();
+    applyDesktopUI();
     if (window.ECDesktop.ready && typeof window.ECDesktop.ready.then === 'function') {
-        window.ECDesktop.ready.then(function () { applyDesktopModeUI(); }).catch(function () {});
+        window.ECDesktop.ready.then(function () { applyDesktopUI(); }).catch(function () {});
     }
+    window.addEventListener('ec-cloud-status-changed', function () {
+        applyDesktopUI();
+        if (typeof updateAccountUI === 'function') updateAccountUI();
+        if (typeof fetchAndRenderCloudLists === 'function' &&
+            document.getElementById('settingsModal') &&
+            document.getElementById('settingsModal').classList.contains('show')) {
+            fetchAndRenderCloudLists();
+        }
+    });
     // 关闭账号中心模态后刷新用户信息与名单列表
     window.addEventListener('ec-account-changed', function () {
         if (typeof fetchUserInfo === 'function') fetchUserInfo();

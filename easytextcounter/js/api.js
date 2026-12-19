@@ -5,12 +5,16 @@
  *   https://host/easytextcounter/  -> https://host/easycore/api/text-counter/
  * 这样 nginx 前缀部署（/foo/easytextcounter/）也能落到 /foo/easycore/。
  *
- * 桌面端额外支持本地数据核来源（source = 'local'）：
- *   /local-api/text-counter/
+ * 桌面端按记录来源显式走对应入口（本地与云端数据并存）：
+ *   本地 /local-api/text-counter/
+ *   云端 /cloud-api/text-counter/
+ * 通过桌面适配层 fetchSource 发起请求，云端可用性由适配层统一维护。
  * 非桌面端只使用云端，行为与原线上页面一致。
  */
 window.TcApi = (function () {
     'use strict';
+
+    var EC = (window.ECDesktop && window.ECDesktop.isDesktop) ? window.ECDesktop : null;
 
     function apiBase() {
         var pathname = window.location.pathname;
@@ -18,11 +22,17 @@ window.TcApi = (function () {
         return new URL(dir + '../easycore/', window.location.origin);
     }
 
-    var CLOUD_ROOT = new URL('api/text-counter/', apiBase()).href;
+    var CLOUD_ROOT = EC
+        ? new URL('/cloud-api/text-counter/', window.location.origin).href
+        : new URL('api/text-counter/', apiBase()).href;
     var LOCAL_ROOT = new URL('/local-api/text-counter/', window.location.origin).href;
 
     function rootFor(source) {
         return source === 'local' ? LOCAL_ROOT : CLOUD_ROOT;
+    }
+
+    function requestUrl(source, path) {
+        return rootFor(source) + path;
     }
 
     function apiError(message, status, data) {
@@ -38,7 +48,6 @@ window.TcApi = (function () {
     async function request(path, options) {
         var opts = options || {};
         var source = opts.source === 'local' ? 'local' : 'cloud';
-        var root = rootFor(source);
         var init = {
             method: opts.method || 'GET',
             credentials: 'include',
@@ -58,7 +67,11 @@ window.TcApi = (function () {
         }
         var res;
         try {
-            res = await fetch(root + path, init);
+            if (EC && typeof EC.fetchSource === 'function') {
+                res = await EC.fetchSource(source, 'text-counter/' + path, init);
+            } else {
+                res = await fetch(requestUrl(source, path), init);
+            }
         } catch (e) {
             if (e && e.name === 'AbortError') {
                 var timeoutErr = apiError('网络连接超时，请检查网络后重试', 0, null);
@@ -128,7 +141,7 @@ window.TcApi = (function () {
     }
 
     function thumbnailUrl(recordId, source) {
-        return rootFor(source) + 'records/' + encodeURIComponent(recordId) + '/thumbnail';
+        return requestUrl(source, 'records/' + encodeURIComponent(recordId) + '/thumbnail');
     }
 
     return {

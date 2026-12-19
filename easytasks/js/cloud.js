@@ -1,5 +1,5 @@
 /*
- * EasyTasks 纯云端数据层（2026-12 增量同步版）
+ * EasyTasks 数据层（2026-12 增量同步版；桌面端按活动数据源自动路由本地/云端 API 与 WS）
  *
  * 浏览器不保存任何任务数据（名单 / 进度 / 星级），全部以 tasks.db 为准：
  *   - 拖动松手、点星时本地先生效，操作进 outbox 队列，单请求串行批量提交；
@@ -50,6 +50,28 @@ function waitDesktopReady() {
     return Promise.resolve(window.ECDesktop.ready).catch(function () { return null; });
 }
 
+// 桌面端云端可用性探测是否已确定（探测完成前先只走本地，避免向不可用云端发请求）
+let desktopCloudStatusSettled = false;
+
+function isDesktopCloudUsable() {
+    if (!isDesktopApp()) return true;
+    return desktopCloudStatusSettled && isDesktopCloudAvailable();
+}
+
+// 桌面端：等首次云端可用性探测完成（带超时兜底）。
+// 返回 true 表示状态已确定；false 表示超时（调用方应先只请求本地，等状态事件再刷新）。
+function waitDesktopCloudStatus() {
+    if (!isDesktopApp()) return Promise.resolve(true);
+    const ready = window.ECDesktop && window.ECDesktop.cloudReady;
+    if (!ready || typeof ready.then !== 'function') return Promise.resolve(true);
+    return Promise.race([
+        Promise.resolve(ready).then(function () { return true; }),
+        new Promise(function (resolve) {
+            setTimeout(function () { resolve(false); }, 2500);
+        })
+    ]).catch(function () { return false; });
+}
+
 const CloudSync = (function () {
     'use strict';
 
@@ -82,8 +104,7 @@ const CloudSync = (function () {
     }
 
     async function api(path, options) {
-        // 桌面端：确保本地/云端模式已解析再发请求（fetch 包装层也会等待，
-        // 这里显式等待以覆盖非桌面环境与未来调用路径）
+        // 桌面端：确保适配层就绪后再发请求（fetch 包装层会按活动数据源改写目标）
         await waitDesktopReady();
         const opts = options || {};
         const init = {

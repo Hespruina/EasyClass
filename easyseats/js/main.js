@@ -8,7 +8,7 @@ import {
   bootToastShown, cancelBtn, canvas, chart, chartList, chartSelect, clamp, clearNamesBtn,
   cloudLoaded, currentMenu, editMode, exportBtn, fillSeatsBtn, finishBtn, gridAlign,
   gridSwitchWrap, groupOverviewBtn, groupPanel, groupPanelBody, groupPanelClose, groups,
-  isDesktop, isDesktopCloud, isDesktopLocal, listItems, manualGroupBtn, manualGrouping,
+  isDesktop, listItems, manualGroupBtn, manualGrouping,
   manualSeating, manualSelected, marquee, namePickerClose, noticeGoBtn, noticeReloadBtn,
   npBody, npCurrent, npSearch, offsetX, offsetY, pickerSeat, pinch, reloadBtn, saveBtn, scale,
   searchBtn, seatSearchClose, seatSearchInput, seatSearchResults, seatSource, seats, seatsFit,
@@ -43,8 +43,7 @@ import {
 import { handleNpKeydown } from './swap.js';
 import { disconnect as syncDisconnect } from './sync.js';
 import {
-  awaitDesktopReady, clearCloudPlaceholder, initDesktopIntegration, isCloudPlaceholderShown,
-  openConsoleDesktop, showCloudPlaceholder, showLocalManager
+  applyChartSource, awaitDesktopReady, desktopCloudAvailable, initDesktopIntegration, showManager
 } from './desktop.js';
   setSaveLabel(saveBtn.innerHTML);
 
@@ -503,6 +502,15 @@ import {
     }
   }
 
+  function currentUrlSource() {
+    try {
+      const s = new URLSearchParams(window.location.search).get('source');
+      return (s === 'local' || s === 'cloud') ? s : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
   function resetChartView() {
     setChart(null);
     setChartList([]);
@@ -516,57 +524,105 @@ import {
     const url = new URL(window.location.href);
     url.searchParams.delete('cloud_seats_id');
     url.searchParams.delete('mode');
+    url.searchParams.delete('source');
     history.replaceState(null, '', url.toString());
   }
 
-  // 统一入口：拉座位表列表 → 加载 → 按 editMode 组装界面
-  export async function boot(preferId) {
-    const targetId = preferId !== undefined ? (parseInt(preferId, 10) || 0) : currentUrlChartId();
-
-    // 桌面端本地模式：没有指定座位表时进入应用内嵌的本地管理视图
-    if (isDesktopLocal() && !targetId) {
-      resetChartView();
-      clearChartUrlParams();
-      setEditMode(false);
-      applyModeUI();
-      await showLocalManager();
-      return;
+  // 桌面端：按单个来源尝试载入座位表（显式走 ECDesktop.setActiveSource）
+  async function attemptDesktopChart(source, targetId) {
+    if (source === 'cloud' && !desktopCloudAvailable()) return { kind: 'unavailable' };
+    applyChartSource(source);
+    let pick = 0;
+    try {
+      pick = await loadChartList(targetId, { strict: true });
+    } catch (err) {
+      return { kind: 'error', error: (err && err.message) || '加载失败' };
     }
+    if (!pick || pick !== targetId) return { kind: 'notfound' };
+    await loadChart(targetId);
+    if (!chart) return { kind: 'failed' };
+    return { kind: 'loaded', source: source };
+  }
 
+  async function loadDesktopChart(targetId, explicitSource) {
+    const order = [];
+    if (explicitSource) order.push(explicitSource);
+    else if (desktopCloudAvailable()) order.push('cloud', 'local');
+    else order.push('local', 'cloud');
+
+    let lastError = '';
+    let sawNotFound = false;
+    for (let i = 0; i < order.length; i++) {
+      const source = order[i];
+      if (source === 'cloud' && !desktopCloudAvailable()) {
+        if (explicitSource) return { loaded: false, message: '云端当前不可用，无法打开该云端座位表' };
+        continue;
+      }
+      const r = await attemptDesktopChart(source, targetId);
+      if (r.kind === 'loaded') return { loaded: true, source: source };
+      if (r.kind === 'unavailable') {
+        if (explicitSource) return { loaded: false, message: '云端当前不可用，无法打开该云端座位表' };
+        continue;
+      }
+      if (r.kind === 'failed') {
+        return { loaded: false, message: '加载失败，请稍后重试' };
+      }
+      if (r.kind === 'notfound') sawNotFound = true;
+      if (r.kind === 'error') lastError = r.error || lastError;
+      if (explicitSource) break;   // 显式来源只尝试该来源
+    }
+    if (sawNotFound) return { loaded: false, message: '该座位表不存在或已被删除' };
+    if (lastError) return { loaded: false, message: '加载失败：' + lastError };
+    return { loaded: false, message: '该座位表不存在或已被删除' };
+  }
+
+  async function bootDesktop(targetId, explicitSource) {
     showLoading('加载座位表…');
     try {
-      const pick = await loadChartList(targetId);
+      const result = await loadDesktopChart(targetId, explicitSource);
       hideLoading();
-
-      // 本地模式带着不存在的座位表 id 刷新：回到本地管理视图而不是误开别的表
-      if (isDesktopLocal() && targetId && pick !== targetId) {
+      if (!result.loaded) {
         resetChartView();
         clearChartUrlParams();
         setEditMode(false);
         applyModeUI();
-        toast('该本地座位表不存在或已被删除', true);
-        await showLocalManager();
+        if (result.message) toast(result.message, true);
+        await showManager();
         return;
       }
+      const url = new URL(window.location.href);
+      url.searchParams.set('cloud_seats_id', String(targetId));
+      url.searchParams.set('source', result.source);
+      history.replaceState(null, '', url.toString());
+      applyModeUI();
+      if (!editMode && cloudLoaded && !bootToastShown) {
+        setBootToastShown(true);
+        toast('已在手动排座模式：点座位可以选择名字，或与其他同学换座');
+      }
+    } catch (err) {
+      hideLoading();
+      resetChartView();
+      clearChartUrlParams();
+      setEditMode(false);
+      applyModeUI();
+      toast('加载失败：' + ((err && err.message) || '请稍后重试'), true);
+      await showManager();
+    }
+  }
 
+  async function bootWeb(targetId) {
+    showLoading('加载座位表…');
+    try {
+      const pick = await loadChartList(targetId);
+      hideLoading();
       if (!pick) {
         resetChartView();
         applyModeUI();
-        if (isDesktopLocal()) {
-          await showLocalManager();
-          return;
-        }
-        if (isDesktopCloud()) {
-          // 桌面端不跳转页面：打开管理控制台并在窗口内展示占位提示
-          showCloudPlaceholder(true);
-          return;
-        }
         showNotice('还没有座位表',
           '请先到 EasyCore 控制台的「座位表」页创建一个座位表（创建时要选择它使用的名单），'
           + '再点该座位表的「编辑」进来摆座位。', true, '返回控制台');
         return;
       }
-      clearCloudPlaceholder();
       await loadChart(pick);
       applyModeUI();
       if (!editMode && cloudLoaded && !bootToastShown) {
@@ -580,16 +636,41 @@ import {
     }
   }
 
-  async function openChartFromManager(chartId, edit) {
-    clearCloudPlaceholder();
+  // 统一入口：桌面端进入统一管理列表 / 按来源编辑；非桌面端保持原云端流程
+  export async function boot(preferId, preferSource) {
+    const targetId = preferId !== undefined ? (parseInt(preferId, 10) || 0) : currentUrlChartId();
+
+    if (!isDesktop()) {
+      await bootWeb(targetId);
+      return;
+    }
+
+    if (!targetId) {
+      resetChartView();
+      clearChartUrlParams();
+      setEditMode(false);
+      applyModeUI();
+      await showManager();
+      return;
+    }
+
+    const explicitSource = (preferSource === 'local' || preferSource === 'cloud')
+      ? preferSource : currentUrlSource();
+    await bootDesktop(targetId, explicitSource);
+  }
+
+  async function openChartFromManager(chartId, edit, source) {
     hideNotice();
     setEditMode(!!edit);
+    const src = source === 'local' ? 'local' : 'cloud';
+    applyChartSource(src);
     const url = new URL(window.location.href);
     url.searchParams.set('cloud_seats_id', String(chartId));
+    url.searchParams.set('source', src);
     if (edit) url.searchParams.set('mode', 'edit_cloud_seats_set');
     else url.searchParams.delete('mode');
     history.replaceState(null, '', url.toString());
-    await boot(chartId);
+    await boot(chartId, src);
   }
 
   noticeGoBtn.addEventListener('click', () => {
@@ -598,16 +679,11 @@ import {
       switchMode(true);
       return;
     }
-    if (isDesktopCloud() && isCloudPlaceholderShown()) {   // 云端桌面占位：重新打开控制台
-      openConsoleDesktop();
-      return;
-    }
     hideNotice();
     goConsole();                                       // 没有座位表：走同一条「先保存再返回」的出口
   });
   noticeReloadBtn.addEventListener('click', () => {
     hideNotice();
-    clearCloudPlaceholder();
     if (chart) reloadChart(chart.chart_id);
     else boot();
   });
@@ -636,7 +712,7 @@ import {
   renderGroupPanel();
 
   async function startApp() {
-    // 桌面环境先等本地/云端模式初选完成，再决定走本地管理视图还是正常加载
+    // 桌面环境先等适配层就绪（含云端可用性探测），再进入统一管理列表或加载指定座位表
     await awaitDesktopReady();
     if (isDesktop()) {
       initDesktopIntegration({ openChart: openChartFromManager });

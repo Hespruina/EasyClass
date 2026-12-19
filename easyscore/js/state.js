@@ -11,6 +11,7 @@ function readSortMode() {
 
 export const state = {
   tableId: null,          // 当前积分表 id（URL ?score_id=）
+  tableSource: 'cloud',   // 当前积分表来源（'local' | 'cloud'，URL ?source=）
   table: null,            // 积分表配置（含 balances）
   balances: [],           // 按拼音排序后的学生余额列表
   activeTab: 'operate',   // overview | operate | ledger

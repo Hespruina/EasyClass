@@ -5,7 +5,9 @@
  *  - 推理来源两档设置（inference_mode）：cloud_first / local_only，持久化到设备设置；
  *  - 主页面与设置弹窗的推理来源选择实时同步；
  *  - “帮我决定”：用示例图片测试本地推理速度并给出建议（不自动改设置）；
- *  - 账号登录统一走 ECDesktop.openAccount()，并转发账号变化事件。
+ *  - 账号登录统一走 ECDesktop.openAccount()，并转发账号变化事件；
+ *  - 透传云端可用性（ECDesktop.isCloudAvailable / onCloudStatusChange / refreshCloudStatus），
+ *    桌面壳未为易字数启动云端探测，因此这里自行定时刷新状态供历史与识别使用。
  *
  * 非桌面环境 isDesktop 为 false，所有桌面功能不显示、不介入原有逻辑。
  */
@@ -100,6 +102,52 @@ window.TcDesktop = (function () {
         if (typeof fn === 'function') {
             accountListeners.push(fn);
         }
+    }
+
+    // ==================== 云端可用性 ====================
+
+    function isCloudAvailable() {
+        if (!isDesktop || !ec || typeof ec.isCloudAvailable !== 'function') {
+            return true;
+        }
+        return ec.isCloudAvailable() !== false;
+    }
+
+    function refreshCloudStatus() {
+        if (!isDesktop || !ec || typeof ec.refreshCloudStatus !== 'function') {
+            return Promise.resolve(isCloudAvailable());
+        }
+        return Promise.resolve(ec.refreshCloudStatus())
+            .then(function () { return isCloudAvailable(); })
+            .catch(function () { return isCloudAvailable(); });
+    }
+
+    function onCloudStatusChange(fn) {
+        if (typeof fn !== 'function' || !isDesktop || !ec || typeof ec.onCloudStatusChange !== 'function') {
+            return;
+        }
+        ec.onCloudStatusChange(function (available) {
+            try { fn(available !== false); } catch (e) { /* ignore */ }
+        });
+    }
+
+    function startCloudProbe() {
+        if (!isDesktop || !ec) {
+            return;
+        }
+        refreshCloudStatus();
+        setInterval(function () {
+            if (document.visibilityState === 'hidden') {
+                return;
+            }
+            refreshCloudStatus();
+        }, 20000);
+        window.addEventListener('focus', function () { refreshCloudStatus(); });
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') {
+                refreshCloudStatus();
+            }
+        });
     }
 
     function openAccount() {
@@ -327,6 +375,7 @@ window.TcDesktop = (function () {
         bindDesktopUi();
         renderMode();
         renderBenchmark();
+        startCloudProbe();
         var load = Promise.resolve(ec.ready).catch(function () {});
         if (typeof ec.loadPrefs === 'function') {
             load = load.then(function () { return ec.loadPrefs(); });
@@ -353,6 +402,9 @@ window.TcDesktop = (function () {
         setMode: setMode,
         onModeChange: onModeChange,
         onAccountChange: onAccountChange,
+        onCloudStatusChange: onCloudStatusChange,
+        isCloudAvailable: isCloudAvailable,
+        refreshCloudStatus: refreshCloudStatus,
         openAccount: openAccount,
         bindLoginLink: bindLoginLink,
         runBenchmark: runBenchmark

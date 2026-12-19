@@ -3,14 +3,7 @@ let isLoggedIn = false;
 let isGuest = false;      // 是否游客账号
 let currentUser = null;
 
-// 桌面端（EasyClassDesktop 壳）检测：非桌面环境 ECDesktop 不存在，保持原线上行为
-function isDesktopApp() {
-    return !!(window.ECDesktop && window.ECDesktop.isDesktop);
-}
-
-function isDesktopLocal() {
-    return !!(window.ECDesktop && typeof window.ECDesktop.isLocal === 'function' && window.ECDesktop.isLocal());
-}
+// 桌面端（EasyClassDesktop 壳）检测与数据源辅助见 cloud.js（非桌面环境 ECDesktop 不存在）
 
 // 获取API基础路径
 function getEasyCoreApiPath() {
@@ -44,7 +37,7 @@ async function fetchUserInfo() {
                 currentUser = data.user;
                 isGuest = !!(data.user.is_guest);
                 updateAccountUI();
-                if (!isDesktopLocal()) fetchAndRenderCloudLists();
+                if (!isDesktopApp()) fetchAndRenderCloudLists();
             } else {
                 isLoggedIn = false;
                 isGuest = false;
@@ -64,8 +57,8 @@ async function fetchUserInfo() {
         currentUser = null;
         updateAccountUI();
     } finally {
-        // 桌面本地模式：名单来自本地数据核，不依赖登录态，始终刷新
-        if (isDesktopLocal()) fetchAndRenderCloudLists();
+        // 桌面端：名单同时包含本地与云端，不依赖登录态始终刷新
+        if (isDesktopApp()) fetchAndRenderCloudLists();
     }
 }
 
@@ -120,8 +113,8 @@ function updateAccountUI() {
         if (accountLoggedOut) accountLoggedOut.classList.remove('hidden');
         if (saveCloudNamesBtn) saveCloudNamesBtn.classList.add('hidden');
     }
-    // 本地桌面模式：保存到本地名单不依赖登录态
-    if (isDesktopLocal() && saveCloudNamesBtn) saveCloudNamesBtn.classList.remove('hidden');
+    // 桌面端：保存到本地名单不依赖登录态
+    if (isDesktopApp() && saveCloudNamesBtn) saveCloudNamesBtn.classList.remove('hidden');
 }
 
 // 登出（游客登出 = 放弃数据，先确认）
@@ -140,8 +133,8 @@ async function handleLogout() {
             updateAccountUI();
             
             const cloudListSection = document.getElementById('cloudListSection');
-            if (cloudListSection && !isDesktopLocal()) cloudListSection.classList.add('hidden');
-            if (isDesktopLocal()) fetchAndRenderCloudLists();
+            if (cloudListSection && !isDesktopApp()) cloudListSection.classList.add('hidden');
+            if (isDesktopApp()) fetchAndRenderCloudLists();
             
             showCustomAlert('已成功登出', '提示');
         } else {
@@ -226,6 +219,27 @@ async function fetchAndRenderCloudLists() {
     emptyState.classList.add('hidden');
     container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">加载中...</div>';
     
+    // 桌面端：合并展示本地与云端名单（云端不可用时只显示本地，不请求云端）
+    if (typeof isDesktopApp === 'function' && isDesktopApp() &&
+        typeof desktopGetUnifiedLists === 'function') {
+        try {
+            const lists = await Promise.resolve(desktopGetUnifiedLists({ forSource: 'local' }));
+            const normalized = (Array.isArray(lists) ? lists : []).map(function (l) {
+                return {
+                    list_id: l.id,
+                    name: l.name,
+                    item_count: l.item_count,
+                    source: l.source
+                };
+            }).filter(function (l) { return l.list_id != null; });
+            renderCloudLists(normalized);
+        } catch (error) {
+            console.error('获取并渲染名单失败:', error);
+            container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--minus-btn-color);">加载异常：' + escapeHtml(error.message) + '</div>';
+        }
+        return;
+    }
+    
     try {
         console.log('开始获取云名单列表...');
         const result = await fetchCloudLists();
@@ -283,15 +297,23 @@ function renderCloudLists(lists) {
     emptyState.classList.add('hidden');
     
     try {
-        const html = lists.map(list => `
-            <div class="cloud-list-item" data-list-id="${escapeHtml(list.list_id)}">
-                <div class="cloud-list-name">${escapeHtml(list.name)}</div>
+        const desktop = typeof isDesktopApp === 'function' && isDesktopApp();
+        const html = lists.map(list => {
+            const source = list.source === 'local' ? 'local' : 'cloud';
+            const listId = list.list_id != null ? list.list_id : list.id;
+            const badge = desktop && typeof desktopSourceBadgeHtml === 'function'
+                ? desktopSourceBadgeHtml(source) + ' '
+                : '';
+            return `
+            <div class="cloud-list-item" data-list-id="${escapeHtml(listId)}" data-source="${source}">
+                <div class="cloud-list-name">${badge}${escapeHtml(list.name)}</div>
                 <div class="cloud-list-info">
                     <span>${escapeHtml(list.item_count || 0)}人</span>
                 </div>
-                <button class="cloud-list-select-btn" onclick="selectCloudList('${escapeHtml(list.list_id)}', this)">导入</button>
+                <button class="cloud-list-select-btn" onclick="selectCloudList('${escapeHtml(listId)}', this, '${source}')">导入</button>
             </div>
-        `).join('');
+        `;
+        }).join('');
         
         console.log('renderCloudLists: 生成HTML长度:', html.length);
         console.log('renderCloudLists: 设置innerHTML前 container.innerHTML:', container.innerHTML.substring(0, 50));
@@ -300,7 +322,7 @@ function renderCloudLists(lists) {
         
         console.log('renderCloudLists: 设置innerHTML后 container.innerHTML:', container.innerHTML.substring(0, 50));
         console.log('renderCloudLists: container内子元素数量:', container.children.length);
-        console.log('renderCloudLists: 成功渲染', lists.length, '个云名单');
+        console.log('renderCloudLists: 成功渲染', lists.length, '个名单');
     } catch (error) {
         console.error('renderCloudLists 渲染失败:', error);
         container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--minus-btn-color);">渲染失败：' + escapeHtml(error.message) + '</div>';
@@ -317,12 +339,38 @@ function escapeHtml(value) {
                          .replace(/'/g, '&#039;');
 }
 
-// 选择云名单并导入
-async function selectCloudList(listId, button) {
-    console.log('selectCloudList 被调用, listId:', listId, 'button:', button);
+// 选择名单并导入
+async function selectCloudList(listId, button, source) {
+    console.log('selectCloudList 被调用, listId:', listId, 'source:', source);
     
     if (!listId || !button) {
         console.error('selectCloudList: 缺少 listId 或 button');
+        return;
+    }
+    
+    if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+        const listSource = source === 'local' ? 'local' : 'cloud';
+        setButtonBusy(button, true, '导入中…');
+        const desktopItem = button.closest('.cloud-list-item');
+        if (desktopItem) desktopItem.classList.add('loading');
+        try {
+            const res = await desktopFetchSourceJson(listSource, 'lists/' + encodeURIComponent(listId));
+            if (!res || !res.ok) throw new Error((res && res.error) || '读取名单失败');
+            const items = res.data && Array.isArray(res.data.items) ? res.data.items : [];
+            const names = items.map(function (i) { return i && i.name; }).filter(Boolean);
+            if (names.length === 0) throw new Error('名单为空');
+            if (typeof openCreateTaskModal === 'function') openCreateTaskModal(names);
+            const nameInputEl = document.getElementById('createTaskNames');
+            if (nameInputEl) nameInputEl.value = names.join('\n');
+            if (typeof switchCreateSource === 'function') switchCreateSource('manual');
+            closeSettings();
+            showCustomAlert('成功导入 ' + names.length + ' 人，请确认后创建计票', '提示');
+        } catch (error) {
+            console.error('导入名单失败:', error);
+            showCustomAlert('导入失败：' + error.message);
+            setButtonBusy(button, false);
+            if (desktopItem) desktopItem.classList.remove('loading');
+        }
         return;
     }
     
@@ -465,32 +513,27 @@ function initTabs() {
 
 // ==================== 桌面端（EasyClassDesktop）适配 ====================
 
-// 本地名单模态选中后：刷新设置页本地名单；若新建计票弹窗开着，切到名单来源并选中该名单
+// 本地名单模态选中后：刷新名单列表；若新建/编辑计票弹窗开着，联动对应下拉
 function handleDesktopLocalListSelected(list) {
-    if (!isDesktopLocal()) return;
-    fetchAndRenderCloudLists();
-    const modal = document.getElementById('createTaskModal');
-    if (modal && modal.classList.contains('show')) {
-        if (typeof switchCreateSource === 'function') switchCreateSource('cloud');
-        if (typeof loadCloudListsForCreate === 'function') {
-            loadCloudListsForCreate(list && list.id != null ? list.id : null);
-        }
+    if (!isDesktopApp()) return;
+    if (typeof refreshDesktopListsUI === 'function') {
+        refreshDesktopListsUI(list);
+    } else {
+        fetchAndRenderCloudLists();
     }
 }
 
-// 本地名单内容变化（例如在编辑名单里保存到本地名单）后刷新相关下拉与列表
+// 名单内容变化（例如在编辑名单里保存到本地名单）后刷新相关下拉与列表
 function refreshDesktopLocalLists() {
-    if (!isDesktopLocal()) return;
-    fetchAndRenderCloudLists();
-    const modal = document.getElementById('createTaskModal');
-    if (modal && modal.classList.contains('show')) {
-        const select = document.getElementById('createTaskCloudList');
-        const current = select && select.value ? select.value : null;
-        if (typeof loadCloudListsForCreate === 'function') loadCloudListsForCreate(current);
+    if (!isDesktopApp()) return;
+    if (typeof refreshDesktopListsUI === 'function') {
+        refreshDesktopListsUI(null);
+    } else {
+        fetchAndRenderCloudLists();
     }
 }
 
-// 桌面模式初始化：在 ECDesktop.ready 完成后调用（见 events.js）
+// 桌面端初始化：在 ECDesktop.ready 完成后调用（见 events.js）
 function initDesktopIntegration() {
     if (!isDesktopApp() || window.__ecDesktopIntegrationBound) return;
     window.__ecDesktopIntegrationBound = true;
@@ -508,8 +551,6 @@ function initDesktopIntegration() {
     // 桌面端暂不支持从易点名网页导入（需要跳出到云端站点）
     const randamerBtn = document.getElementById('createRandamerImportBtn');
     if (randamerBtn) randamerBtn.classList.add('hidden');
-
-    if (!isDesktopLocal()) return;
 
     const openLocalLists = function () {
         if (window.ECDesktop && typeof window.ECDesktop.openLocalLists === 'function') {
@@ -532,24 +573,11 @@ function initDesktopIntegration() {
         const el = document.getElementById(id);
         if (el) el.textContent = text;
     };
-    setText('cloudListTitle', '本地名单');
-    setText('cloudListEmptyTitle', '暂无本地名单');
-    setText('cloudListEmptyDesc', '点击「管理本地名单」创建');
-    setText('createSourceCloud', '选择本地名单');
-    setText('createCloudListHint', '本地名单保存在本机，可在「管理本地名单」中维护。绑定名单后，名单增删人会同步到本次计票，票数按姓名保留。');
-
-    const outSpan = document.querySelector('#accountLoggedOut .account-logged-out-text span');
-    if (outSpan) outSpan.textContent = '本地模式无需登录，可直接使用下方本地名单';
-    const saveNamesBtn = document.getElementById('saveCloudNamesBtn');
-    if (saveNamesBtn) saveNamesBtn.classList.remove('hidden');
-    const saveBtnSpan = document.querySelector('#saveCloudNamesBtn span');
-    if (saveBtnSpan) saveBtnSpan.textContent = '保存到本地名单';
-    const saveModalTitle = document.querySelector('#saveCloudNamesModal .prompt-title');
-    if (saveModalTitle) saveModalTitle.textContent = '保存到本地名单';
-    const createDesc = document.querySelector('#createNewListOption .save-cloud-option-desc');
-    if (createDesc) createDesc.textContent = '创建新的本地名单';
-    const overwriteDesc = document.querySelector('#overwriteListOption .save-cloud-option-desc');
-    if (overwriteDesc) overwriteDesc.textContent = '选择一个已有的本地名单覆盖';
+    setText('cloudListTitle', '名单');
+    setText('cloudListEmptyTitle', '暂无名单');
+    setText('cloudListEmptyDesc', '可在控制台创建名单，或点击「管理本地名单」');
+    setText('createSourceCloud', '从名单选择');
+    setText('createCloudListHint', '名单可来自本机或云端；创建时会复制名单快照，之后改动名单不影响已有计票。');
 }
 
 // 初始化账户系统集成

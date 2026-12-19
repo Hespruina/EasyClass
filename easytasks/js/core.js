@@ -443,7 +443,8 @@ function openSettings() {
     updateSearchModeUI();
     updateThemeUI();
     updateCardLayoutUI();
-    if (typeof isLoggedIn !== 'undefined' && (isLoggedIn || (typeof isDesktopLocalMode === 'function' && isDesktopLocalMode()))) {
+    if ((typeof isLoggedIn !== 'undefined' && isLoggedIn) ||
+        (typeof isDesktopApp === 'function' && isDesktopApp())) {
         fetchAndRenderCloudLists();
     }
 }

@@ -112,33 +112,21 @@
     </div>
   </div>
 
-  <!-- 本地模式：积分表管理 -->
+  <!-- 桌面端：积分表管理（本地 + 云端合并列表） -->
   <div class="view-panel" id="manage-panel">
     <div class="manage-inner">
       <div class="manage-head">
         <div>
-          <h2 class="manage-title">本地积分表</h2>
-          <p class="manage-sub" id="manageSub">共 0 个本地积分表</p>
+          <h2 class="manage-title">积分表</h2>
+          <p class="manage-sub" id="manageSub">共 0 个积分表</p>
         </div>
         <div class="manage-actions">
           <button id="manageRefreshBtn" class="m-btn" type="button">刷新</button>
-          <button id="manageListsBtn" class="m-btn" type="button">管理本地名单</button>
+          <button id="manageListsBtn" class="m-btn" type="button">本地名单管理</button>
           <button id="manageCreateBtn" class="m-btn primary" type="button">新建积分表</button>
         </div>
       </div>
       <div id="manageList" class="manage-list"></div>
-    </div>
-  </div>
-
-  <!-- 云端模式桌面端：已打开管理控制台占位 -->
-  <div class="view-panel" id="desktop-placeholder-panel">
-    <div class="desktop-placeholder">
-      <h2>已在管理控制台打开积分表列表</h2>
-      <p>请在管理控制台的「积分表」页面选择要打开的积分表；也可以点击下方按钮重新打开管理控制台，或刷新本页面。</p>
-      <div class="dp-actions">
-        <button id="dpOpenConsole" class="m-btn primary" type="button">重新打开管理控制台</button>
-        <button id="dpReload" class="m-btn" type="button">刷新</button>
-      </div>
     </div>
   </div>
 
@@ -182,7 +170,7 @@
 <!-- 历史理由 · 独立悬浮窗（浮在模态框旁边，不遮挡底部按钮） -->
 <div class="reason-history" id="reasonHistory" role="listbox" aria-label="历史理由"></div>
 
-<!-- 本地模式：新建 / 编辑积分表 -->
+<!-- 桌面端：新建 / 编辑积分表 -->
 <div class="modal-overlay table-form-overlay" id="tableFormModal">
   <div class="table-form-modal">
     <div class="tf-head">
@@ -193,17 +181,24 @@
       <label class="tf-label" for="tableNameInput">积分表名称</label>
       <input type="text" class="tf-input" id="tableNameInput" maxlength="30" placeholder="如：三年二班 · 积分" autocomplete="off">
     </div>
+    <div class="tf-field" id="tableSourceRow" style="display:none;">
+      <label class="tf-label" for="tableSourceSelect">保存到</label>
+      <select class="tf-select" id="tableSourceSelect">
+        <option value="cloud">云端</option>
+        <option value="local">本地</option>
+      </select>
+    </div>
     <div class="tf-field">
-      <label class="tf-label" for="tableListSelect">绑定的本地名单</label>
+      <label class="tf-label" id="tableListLabel" for="tableListSelect">绑定的名单</label>
       <div class="tf-list-row">
         <select class="tf-select" id="tableListSelect"></select>
-        <button class="m-btn" id="tableListManageBtn" type="button" title="管理本地名单">管理本地名单</button>
+        <button class="m-btn" id="tableListManageBtn" type="button" title="管理本地名单">本地名单管理</button>
       </div>
     </div>
     <div class="tf-field">
       <label class="tf-label" for="tableGroupSelect">小组分类（可选）</label>
       <select class="tf-select" id="tableGroupSelect"></select>
-      <div class="tf-note">绑定小组包后，积分操作页可切换「按小组」查看；只能选与上面同一份名单的小组包。</div>
+      <div class="tf-note">绑定小组包后，积分操作页可切换「按小组」查看；只能选与上面同一份名单、同一来源的小组包。</div>
     </div>
     <div class="tf-field">
       <label class="tf-label" for="tableOffsetMode">抵消模式</label>
@@ -249,7 +244,7 @@
   </div>
 </div>
 
-<!-- 本地模式：归档历史 -->
+<!-- 桌面端：归档历史 -->
 <div class="modal-overlay table-form-overlay" id="archivesModal">
   <div class="table-form-modal">
     <div class="tf-head">

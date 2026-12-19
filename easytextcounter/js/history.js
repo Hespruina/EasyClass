@@ -247,7 +247,7 @@ window.TcHistory = (function () {
         titleEl.textContent = title;
         var badge = document.createElement('span');
         badge.className = 'badge' + (source === 'local' ? ' badge-accent' : '');
-        badge.textContent = source === 'local' ? '本机' : '云端';
+        badge.textContent = source === 'local' ? '本地' : '云端';
         head.appendChild(titleEl);
         head.appendChild(badge);
 
@@ -313,6 +313,13 @@ window.TcHistory = (function () {
         container.appendChild(list);
     }
 
+    function isCloudAvailable() {
+        if (!isDesktop || !Desktop || typeof Desktop.isCloudAvailable !== 'function') {
+            return true;
+        }
+        return Desktop.isCloudAvailable() !== false;
+    }
+
     async function loadCloudGroup(container, seq) {
         skeletonInto(container, 2);
         try {
@@ -327,6 +334,15 @@ window.TcHistory = (function () {
             }
             if (err && err.status === 401) {
                 groupLoginState(container);
+            } else if (TcApi.isCloudUnavailable(err)) {
+                // 云端不可用：不展示云端错误块，改为只显示本地历史
+                if (!isCloudAvailable()) {
+                    if (isOpen) {
+                        loadDesktop();
+                    }
+                } else {
+                    groupErrorState(container, err && err.message);
+                }
             } else {
                 groupErrorState(container, err && err.message);
             }
@@ -352,12 +368,20 @@ window.TcHistory = (function () {
     function loadDesktop() {
         var seq = ++loadSeq;
         body.replaceChildren();
-        foot.textContent = '云端历史与账号绑定；本地历史仅保存在本机。';
-        var cloudGroup = groupShell('cloud', '云端历史');
+        var cloudOn = isCloudAvailable();
+        var cloudGroup = null;
+        if (cloudOn) {
+            cloudGroup = groupShell('cloud', '云端历史');
+            body.appendChild(cloudGroup.el);
+        }
         var localGroup = groupShell('local', '本地历史');
-        body.appendChild(cloudGroup.el);
         body.appendChild(localGroup.el);
-        loadCloudGroup(cloudGroup.body, seq);
+        foot.textContent = cloudOn
+            ? '云端历史与账号绑定；本地历史仅保存在本机。'
+            : '云端暂不可用，仅显示本地历史。';
+        if (cloudGroup) {
+            loadCloudGroup(cloudGroup.body, seq);
+        }
         loadLocalGroup(localGroup.body, seq);
     }
 
@@ -401,7 +425,10 @@ window.TcHistory = (function () {
         }
         document.body.classList.add('modal-open');
         if (isDesktop && subtitle) {
-            subtitle.textContent = '云端历史与本地历史分开保存';
+            subtitle.textContent = '云端与本地历史同时显示';
+        }
+        if (isDesktop && Desktop && typeof Desktop.refreshCloudStatus === 'function') {
+            try { Desktop.refreshCloudStatus(); } catch (e) { /* ignore */ }
         }
         requestAnimationFrame(function () {
             if (drawer) { drawer.classList.add('is-open'); }
@@ -525,6 +552,13 @@ window.TcHistory = (function () {
     }
     if (isDesktop && Desktop && Desktop.onAccountChange) {
         Desktop.onAccountChange(function () {
+            if (isOpen) {
+                loadDesktop();
+            }
+        });
+    }
+    if (isDesktop && Desktop && typeof Desktop.onCloudStatusChange === 'function') {
+        Desktop.onCloudStatusChange(function () {
             if (isOpen) {
                 loadDesktop();
             }

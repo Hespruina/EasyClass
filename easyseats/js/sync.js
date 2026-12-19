@@ -236,7 +236,8 @@ import { toast } from './ui.js';
     }
     if (info.name !== undefined) chart.name = info.name;
     if (info.allow_empty !== undefined) chart.allow_empty = info.allow_empty;
-    const item = chartList.find(c => c.chart_id === chart.chart_id);
+    const item = chartList.find(c => c.chart_id === chart.chart_id
+      && (!c.source || !chart.source || c.source === chart.source));
     if (item) {
       if (info.name !== undefined) item.name = info.name;
       if (info.allow_empty !== undefined) item.allow_empty = info.allow_empty;

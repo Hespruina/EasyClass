@@ -1,9 +1,9 @@
 /*
  * 名单导入 / 新建计票的名单准备
  *
- * 原来是「名单输入页 → /api/pinyin 排序 → 本地保存进度」。改成多任务纯云端后，
- * 这里的职责只剩：把手动输入 / 云名单 / 易点名 token 折成一个姓名数组，
- * 处理重名，然后交给 tasks.js::createTaskFromNames() 去云端建任务。
+ * 原来的「名单输入页 → /api/pinyin 排序 → 本地保存进度」已改为多任务：
+ * 这里的职责只剩：把手动输入 / 统一名单（本地或云端）/ 易点名 token 折成一个姓名数组，
+ * 处理重名，然后交给 tasks.js::createTaskFromNames() 按目标来源建任务。
  * 拼音排序由后端 counter_state.build_state() 统一完成，前端不再重复实现。
  */
 
@@ -75,24 +75,64 @@ async function checkTokenAndImport() { return false; }
 
 // ==================== 新建计票的名单收集 ====================
 
-async function readCreateTaskNames() {
-    const local = typeof isDesktopLocal === 'function' && isDesktopLocal();
+async function readDesktopCreateTaskNames() {
+    const targetSource = getCreateTargetSource();
     if (createTaskSource === 'cloud') {
         const select = document.getElementById('createTaskCloudList');
-        let listId = select ? select.value : '';
-        // 本地模式：未显式选择时默认应用当前激活的本地名单
-        if (!listId && local && window.ECDesktop && typeof window.ECDesktop.getActiveLocalList === 'function') {
-            try {
-                const active = await window.ECDesktop.getActiveLocalList();
-                if (active && active.id != null) listId = String(active.id);
-            } catch (e) { /* 忽略 */ }
+        const entry = parseListBindingValue(select ? select.value : '');
+        if (!entry) { showCustomAlert('请选择一份名单'); return null; }
+        if (targetSource === 'cloud' && entry.source === 'local') {
+            showCustomAlert('云端任务不能绑定本地名单');
+            return null;
         }
-        if (!listId) { showCustomAlert(local ? '请选择一份本地名单' : '请选择一份云名单'); return null; }
+        if (targetSource === 'local' && entry.source === 'cloud' && !isDesktopCloudAvailable()) {
+            showCustomAlert('云端不可用，请选择本地名单或手动输入');
+            return null;
+        }
+        let data;
+        try {
+            const res = await desktopFetchSourceJson(entry.source, 'lists/' + encodeURIComponent(entry.id));
+            if (!res || !res.ok) {
+                showCustomAlert((entry.source === 'local' ? '读取本地名单失败：' : '读取云名单失败：') +
+                    ((res && res.error) || '未知错误'));
+                return null;
+            }
+            data = res.data || {};
+        } catch (e) {
+            showCustomAlert((entry.source === 'local' ? '读取本地名单失败：' : '读取云名单失败：') +
+                (e && e.message ? e.message : e));
+            return null;
+        }
+        const items = Array.isArray(data.items) ? data.items : [];
+        const names = items.map(i => i && i.name).filter(Boolean);
+        if (names.length === 0) { showCustomAlert('该名单还没有名字'); return null; }
+        // 记下名单来源与 id：建任务时按目标来源解析绑定后一起提交
+        createTaskListEntry = { source: entry.source, id: entry.id };
+        createTaskListId = null;
+        return names;
+    }
+    createTaskListEntry = null;
+    createTaskListId = null;
+    const textarea = document.getElementById('createTaskNames');
+    const text = textarea ? textarea.value.trim() : '';
+    const names = text.split('\n').map(n => n.trim()).filter(Boolean);
+    if (names.length === 0) { showCustomAlert('请输入至少一个姓名'); return null; }
+    return names;
+}
+
+async function readCreateTaskNames() {
+    if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+        return readDesktopCreateTaskNames();
+    }
+    if (createTaskSource === 'cloud') {
+        const select = document.getElementById('createTaskCloudList');
+        const listId = select ? select.value : '';
+        if (!listId) { showCustomAlert('请选择一份云名单'); return null; }
         let data;
         try {
             data = await CloudSync.api('api/lists/' + encodeURIComponent(listId));
         } catch (e) {
-            showCustomAlert((local ? '读取本地名单失败：' : '读取云名单失败：') + e.message);
+            showCustomAlert('读取云名单失败：' + e.message);
             return null;
         }
         const items = Array.isArray(data.items) ? data.items : [];

@@ -590,9 +590,8 @@ body.batch-mode .student-card:hover { border-color: #ffe066; }
   animation: spin .8s linear infinite; margin-right: 10px;
 }
 
-/* ============ 本地模式管理视图 / 桌面端占位 ============ */
-body.manage-mode #ribbon,
-body.placeholder-mode #ribbon { display: none; }
+/* ============ 桌面端积分表管理视图 ============ */
+body.manage-mode #ribbon { display: none; }
 
 #manage-panel { overflow: hidden; }
 .manage-inner {
@@ -661,25 +660,7 @@ body.placeholder-mode #ribbon { display: none; }
 .m-btn.danger { border-color: rgba(255, 107, 107, .45); color: var(--danger); }
 .m-btn.danger:hover { border-color: var(--danger); color: #fff; background: rgba(255, 107, 107, .12); }
 
-/* 云端桌面端占位 */
-#desktop-placeholder-panel {
-  align-items: center; justify-content: center; padding: 24px;
-}
-.desktop-placeholder {
-  width: min(480px, 92vw);
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-modal); padding: 26px 26px 22px;
-  display: flex; flex-direction: column; gap: 10px;
-}
-.desktop-placeholder h2 {
-  font-family: "ZCOOL KuaiLe", sans-serif;
-  font-size: 20px; font-weight: 400; color: var(--accent);
-}
-.desktop-placeholder p { color: var(--muted); font-size: 13px; line-height: 1.65; }
-.desktop-placeholder .dp-actions { display: flex; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
-.desktop-placeholder .m-btn { padding: 7px 16px; }
-
-/* 本地模式表单 / 归档弹窗 */
+/* 桌面端表单 / 归档弹窗 */
 .modal-overlay.table-form-overlay {
   align-items: flex-start; overflow-y: auto; padding: 24px 0;
 }

@@ -398,7 +398,7 @@ settingsModal.classList.add('show');
 updateSearchModeUI();
 updateThemeUI();
 updateCardLayoutUI();
-if (isLoggedIn || (typeof isDesktopLocal === 'function' && isDesktopLocal())) {
+if (isLoggedIn || (typeof isDesktopApp === 'function' && isDesktopApp())) {
     fetchAndRenderCloudLists();
 }
 }

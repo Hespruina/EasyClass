@@ -344,9 +344,12 @@ function getEasyCoreApiPath() {
 
 // 打开保存云名单弹窗
 function openSaveCloudNamesModal() {
-    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
-    if (!localMode && (typeof isLoggedIn === 'undefined' || !isLoggedIn)) {
+    if (typeof isLoggedIn === 'undefined' || !isLoggedIn) {
         showCustomAlert('请先登录', '提示');
+        return;
+    }
+    if (typeof isDesktopApp === 'function' && isDesktopApp() && !isDesktopCloudUsable()) {
+        showCustomAlert('云端暂不可用，无法保存到云名单', '提示');
         return;
     }
     
@@ -418,16 +421,24 @@ async function fetchExistingListsForOverwrite() {
     container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">加载中...</div>';
     
     try {
-        const response = await fetch(getEasyCoreApiPath() + 'api/cloud-lists/list', {
-            method: 'GET',
-            credentials: 'include'
-        });
-        
-        if (!response.ok) {
-            throw new Error('获取名单失败');
+        let data;
+        if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+            if (!isDesktopCloudUsable()) {
+                throw new Error('云端暂不可用');
+            }
+            const res = await desktopFetchSourceJson('cloud', 'cloud-lists/list');
+            if (!res || !res.ok) throw new Error((res && res.error) || '获取名单失败');
+            data = res.data || {};
+        } else {
+            const response = await fetch(getEasyCoreApiPath() + 'api/cloud-lists/list', {
+                method: 'GET',
+                credentials: 'include'
+            });
+            if (!response.ok) {
+                throw new Error('获取名单失败');
+            }
+            data = await response.json();
         }
-        
-        const data = await response.json();
         const lists = data.lists || [];
         
         if (lists.length === 0) {
@@ -500,6 +511,10 @@ async function handleConfirmSaveCloud() {
     setButtonBusy(confirmBtn, true, '保存中…');
     
     try {
+        const desktop = typeof isDesktopApp === 'function' && isDesktopApp();
+        if (desktop && !isDesktopCloudUsable()) {
+            throw new Error('云端暂不可用');
+        }
         let listId;
         
         if (saveCloudSaveMode === 'new') {
@@ -512,20 +527,32 @@ async function handleConfirmSaveCloud() {
                 return;
             }
             
-            const createResponse = await fetch(getEasyCoreApiPath() + 'api/lists', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify({ name: listName })
-            });
-            
-            if (!createResponse.ok) {
-                const errorData = await createResponse.json();
-                throw new Error(errorData.error || '创建名单失败');
+            if (desktop) {
+                const createRes = await desktopFetchSourceJson('cloud', 'lists', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: listName })
+                });
+                if (!createRes || !createRes.ok || !createRes.data || !createRes.data.list) {
+                    throw new Error((createRes && createRes.error) || '创建名单失败');
+                }
+                listId = createRes.data.list.id;
+            } else {
+                const createResponse = await fetch(getEasyCoreApiPath() + 'api/lists', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ name: listName })
+                });
+                
+                if (!createResponse.ok) {
+                    const errorData = await createResponse.json();
+                    throw new Error(errorData.error || '创建名单失败');
+                }
+                
+                const createData = await createResponse.json();
+                listId = createData.list.id;
             }
-            
-            const createData = await createResponse.json();
-            listId = createData.list.id;
             
         } else if (saveCloudSaveMode === 'overwrite') {
             if (!saveCloudSelectedListId) {
@@ -540,16 +567,27 @@ async function handleConfirmSaveCloud() {
         
         const items = names.map(name => ({ name: name }));
         
-        const saveResponse = await fetch(getEasyCoreApiPath() + `api/lists/${listId}/items`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ items: items })
-        });
-        
-        if (!saveResponse.ok) {
-            const errorData = await saveResponse.json();
-            throw new Error(errorData.error || '保存名单失败');
+        if (desktop) {
+            const saveRes = await desktopFetchSourceJson('cloud', 'lists/' + encodeURIComponent(listId) + '/items', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: items })
+            });
+            if (!saveRes || !saveRes.ok) {
+                throw new Error((saveRes && saveRes.error) || '保存名单失败');
+            }
+        } else {
+            const saveResponse = await fetch(getEasyCoreApiPath() + `api/lists/${listId}/items`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ items: items })
+            });
+            
+            if (!saveResponse.ok) {
+                const errorData = await saveResponse.json();
+                throw new Error(errorData.error || '保存名单失败');
+            }
         }
         
         closeSaveCloudNamesModal();

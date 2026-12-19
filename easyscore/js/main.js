@@ -82,54 +82,27 @@ function isDesktop() {
   return !!(window.ECDesktop && window.ECDesktop.isDesktop);
 }
 
-function isLocalDesktop() {
-  return isDesktop() && typeof window.ECDesktop.isLocal === 'function' && window.ECDesktop.isLocal();
-}
-
-function openConsoleSafe() {
-  if (window.ECDesktop && typeof window.ECDesktop.openConsole === 'function') {
-    try {
-      const p = window.ECDesktop.openConsole('score');
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (e) { /* 忽略 */ }
-  }
-}
-
-function clearScoreQuery() {
+function clearOpenParams() {
   try {
     const url = new URL(location.href);
     url.searchParams.delete('score_id');
+    url.searchParams.delete('source');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
   } catch (e) {
     history.replaceState(null, '', location.pathname);
   }
 }
 
-/* 云端桌面端：不在本窗口跳走，展示“已在管理控制台打开”占位 */
-function showDesktopPlaceholder() {
-  disconnectWS();
-  state.tableId = null;
-  state.table = null;
-  state.balances = [];
-  state.groups = [];
-  clearScoreQuery();
-  document.body.classList.add('placeholder-mode');
-  document.body.classList.remove('manage-mode');
-  document.querySelectorAll('.view-panel').forEach(p => p.classList.remove('active'));
-  const panel = $('desktop-placeholder-panel');
-  if (panel) panel.classList.add('active');
-}
-
-/* 本地模式：应用内积分表管理视图 */
+/* 桌面端：应用内积分表管理视图（本地 + 云端合并列表） */
 function showManageView() {
   disconnectWS();
   state.tableId = null;
+  state.tableSource = 'cloud';
   state.table = null;
   state.balances = [];
   state.groups = [];
-  clearScoreQuery();
+  clearOpenParams();
   document.body.classList.add('manage-mode');
-  document.body.classList.remove('placeholder-mode');
   document.querySelectorAll('.view-panel').forEach(p => p.classList.remove('active'));
   const panel = $('manage-panel');
   if (panel) panel.classList.add('active');
@@ -137,27 +110,19 @@ function showManageView() {
 }
 
 function onBackClick() {
-  if (isLocalDesktop()) { showManageView(); return; }
-  if (isDesktop()) {
-    showDesktopPlaceholder();
-    openConsoleSafe();
-    return;
-  }
+  if (isDesktop()) { showManageView(); return; }
   window.location.href = CONSOLE_URL;
 }
 
 /* 其它设备改了积分表列表 / 删掉了当前这张表 */
 function onTablesChanged(msg) {
   if (msg && msg.type === 'table_deleted' && Number(msg.table_id) === state.tableId) {
-    // 当前表已被别的设备删除，继续留着只会满屏 404，直接退回控制台
+    // 当前表已被别的设备删除，继续留着只会满屏 404，直接退回列表/控制台
     disconnectWS();
     toast('该积分表已被其他设备删除', true);
     setTimeout(() => {
-      if (isLocalDesktop()) {
+      if (isDesktop()) {
         showManageView();
-      } else if (isDesktop()) {
-        showDesktopPlaceholder();
-        openConsoleSafe();
       } else {
         window.location.href = CONSOLE_URL;
       }
@@ -198,10 +163,11 @@ async function loadTableList() {
     const active = data.tables || [];
     const sel = $('scoreSelect');
     sel.innerHTML = '';
+    const srcSuffix = isDesktop() ? '（' + (state.tableSource === 'local' ? '本地' : '云端') + '）' : '';
     active.forEach(t => {
       const opt = document.createElement('option');
       opt.value = String(t.id);
-      opt.textContent = t.name;
+      opt.textContent = (t.name || '') + srcSuffix;
       sel.appendChild(opt);
     });
     sel.value = String(state.tableId);
@@ -295,7 +261,7 @@ function initTableUI() {
     const id = parseInt($('scoreSelect').value, 10);
     if (id && id !== state.tableId) {
       if (isDesktop()) {
-        openTable(id);
+        openTable(id, state.tableSource);
       } else {
         state.tableId = id;
         history.replaceState(null, '', '?score_id=' + id);
@@ -323,75 +289,76 @@ function initTableUI() {
   });
 }
 
-function initPlaceholder() {
-  const openBtn = $('dpOpenConsole');
-  if (openBtn) openBtn.addEventListener('click', () => { openConsoleSafe(); });
-  const reloadBtn = $('dpReload');
-  if (reloadBtn) reloadBtn.addEventListener('click', () => location.reload());
+function adjustDesktopChrome() {
+  const btn = $('backBtn');
+  if (!btn) return;
+  const label = btn.querySelector('span');
+  if (label) label.textContent = '返回列表';
+  btn.title = '返回积分表列表';
 }
 
-/* 打开某张积分表（本地管理视图 / 桌面端切换表时复用） */
-async function openTable(id) {
+/* 打开某张积分表（桌面端从合并列表 / 切换表时复用）：
+   先按该表来源切换活动数据源，再加载表配置与实时连接；
+   URL 同时带上 score_id 与 source，刷新后仍能回到同一来源的表。 */
+async function openTable(id, source) {
   const parsed = parseInt(id, 10);
   if (!parsed) return;
-  initTableUI();
+  const src = source === 'local' ? 'local' : 'cloud';
+  if (isDesktop() && window.ECDesktop && typeof window.ECDesktop.setActiveSource === 'function') {
+    window.ECDesktop.setActiveSource(src);
+  }
   disconnectWS();
   state.tableId = parsed;
+  state.tableSource = src;
   state.table = null;
   state.balances = [];
   state.groups = [];
-  document.body.classList.remove('manage-mode', 'placeholder-mode');
-  history.replaceState(null, '', '?score_id=' + parsed);
+  document.body.classList.remove('manage-mode');
+  history.replaceState(null, '', isDesktop()
+    ? '?score_id=' + parsed + '&source=' + src
+    : '?score_id=' + parsed);
+  initTableUI();
   switchTab('operate');
   const ok = await loadTable();
   if (!ok) {
-    if (isLocalDesktop()) showManageView();
+    if (isDesktop()) showManageView();
     return;
   }
   connectRealtime();
 }
 
 async function boot() {
-  initPlaceholder();
-
-  if (isDesktop() && window.ECDesktop && window.ECDesktop.ready) {
+  const desktop = isDesktop();
+  if (desktop && window.ECDesktop && window.ECDesktop.ready) {
     try {
       await window.ECDesktop.ready;
-    } catch (e) { /* 模式初始化异常时按云端继续 */ }
+    } catch (e) { /* 初始化异常时按默认来源继续 */ }
   }
 
-  const desktop = isDesktop();
-  const local = desktop && isLocalDesktop();
   const params = new URLSearchParams(location.search);
   state.tableId = parseInt(params.get('score_id'), 10) || null;
+  state.tableSource = params.get('source') === 'local' ? 'local' : 'cloud';
 
-  if (local) {
-    initManage({ onOpenTable: (id) => openTable(id) });
-  }
-
-  if (desktop && !local && !state.tableId) {
-    // 云端桌面端：不跳离应用窗口，改为打开管理控制台并显示占位
-    showDesktopPlaceholder();
-    openConsoleSafe();
-    return;
-  }
-
-  if (!state.tableId) {
-    if (local) {
+  if (desktop) {
+    initManage({ onOpenTable: (id, source) => openTable(id, source) });
+    adjustDesktopChrome();
+    if (!state.tableId) {
       showManageView();
       return;
     }
+    await openTable(state.tableId, state.tableSource);
+    return;
+  }
+
+  // 非桌面环境（云 Web）：保持原行为不变
+  if (!state.tableId) {
     // 未携带积分表参数：直接跳转到 EasyCore 的「积分表」页
     window.location.replace(CONSOLE_URL);
     return;
   }
 
   initTableUI();
-  const ok = await loadTable();
-  if (!ok && local) {
-    showManageView();
-    return;
-  }
+  await loadTable();
   connectRealtime();
 }
 

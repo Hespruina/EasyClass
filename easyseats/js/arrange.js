@@ -3,7 +3,7 @@
  * 拆分自原 index.html 内联脚本，逻辑逐字保留。
  * ========================================================================== */
 
-import { chart, cloudLoaded, groups, listItems, nameBySeatId, seats, setNameBySeatId } from './state.js';
+import { DESKTOP, chart, cloudLoaded, groups, listItems, nameBySeatId, seats, setNameBySeatId } from './state.js';
 import { paintSeat, updateSeatCountHint } from './seat.js';
 import { collectArrangement } from './layout.js';
 import { apiPost } from './api.js';
@@ -119,13 +119,17 @@ import { busyToast, toast } from './ui.js';
     return { groupCount: buckets.length, unplaced };
   }
 
+  function saveTargetLabel() {
+    return (DESKTOP && chart && chart.source === 'local') ? '本地' : '云端';
+  }
+
   // 统一的排座结果上传：提交期间在底部提示区显示「转圈 + 正在保存修改…」
   export async function saveArrangement(doneMsg) {
     if (!cloudLoaded || !chart) { toast('请先选择一个已就绪的座位表', true); return false; }
     busyToast('正在保存修改…');
     try {
       await apiPost('/seat-charts/' + chart.chart_id + '/arrangement', { arrangement: collectArrangement() });
-      toast(doneMsg || '已保存到云端');
+      toast(doneMsg || ('已保存到' + saveTargetLabel()));
       updateSeatCountHint();
       return true;
     } catch (err) {
@@ -134,7 +138,7 @@ import { busyToast, toast } from './ui.js';
     }
   }
 
-  // 排座后自动保存最新结果到云端
+  // 排座后自动保存最新结果
   export async function arrangeAndSave(kind) {
     if (!cloudLoaded || !chart) { toast('请先选择一个已就绪的座位表', true); return; }
     if (!listItems.length) { toast('绑定的名单里还没有学生', true); return; }
@@ -142,10 +146,10 @@ import { busyToast, toast } from './ui.js';
     if (kind === 'group') {
       if (!groups.length) { toast('这个座位表还没有小组，无法组内随机排座', true); return; }
       const r = arrangeWithinGroups();
-      await saveArrangement('组内随机排座完成，已保存到云端'
+      await saveArrangement('组内随机排座完成，已保存到' + saveTargetLabel()
         + (r.unplaced ? '（有 ' + r.unplaced + ' 人没排上，座位不足）' : ''));
     } else {
       arrangeWholeClass();
-      await saveArrangement('全班随机排座完成，已保存到云端');
+      await saveArrangement('全班随机排座完成，已保存到' + saveTargetLabel());
     }
   }

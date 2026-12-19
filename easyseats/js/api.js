@@ -4,7 +4,7 @@
  * ========================================================================== */
 
 import {
-  API_BASE, allowEmptySeats, chart, chartList, chartSelect, editMode, listItems, seatsFit,
+  API_BASE, DESKTOP, allowEmptySeats, chart, chartList, chartSelect, editMode, listItems, seatsFit,
   seatsFitFor, setChart, setChartList, setCloudLoaded, setListItems, wsConnId
 } from './state.js';
 import { applyArrangement, applyLayout, clearLayout } from './layout.js';
@@ -16,7 +16,29 @@ import { connect as syncConnect, disconnect as syncDisconnect } from './sync.js'
    *  云端接口
    * ================================================================ */
 
+  function desktopActiveSource() {
+    if (!DESKTOP) return '';
+    try {
+      if (typeof DESKTOP.getActiveSource === 'function') {
+        const s = DESKTOP.getActiveSource();
+        if (s === 'local' || s === 'cloud') return s;
+      }
+    } catch (e) { /* 忽略 */ }
+    return 'cloud';
+  }
+
   export async function apiGet(path) {
+    // 桌面端：显式按当前活动来源请求（local → /local-api/*，cloud → /cloud-api/*）
+    if (DESKTOP && typeof DESKTOP.fetchSourceJson === 'function') {
+      const source = desktopActiveSource();
+      const result = await DESKTOP.fetchSourceJson(source, path, { method: 'GET' });
+      if (!result || !result.ok) {
+        const err = new Error((result && result.error) || ('请求失败（' + ((result && result.status) || 0) + '）'));
+        err.status = result ? result.status : 0;
+        throw err;
+      }
+      return result.data || {};
+    }
     const res = await fetch(API_BASE + path, { credentials: 'same-origin' });
     if (!res.ok) {
       let msg = '请求失败（' + res.status + '）';
@@ -33,6 +55,22 @@ import { connect as syncConnect, disconnect as syncDisconnect } from './sync.js'
     if (method !== 'GET' && path.indexOf('/seat-charts/') === 0
         && body && typeof body === 'object' && wsConnId) {
       body = Object.assign({}, body, { conn_id: wsConnId });
+    }
+    // 桌面端：显式按当前活动来源请求
+    if (DESKTOP && typeof DESKTOP.fetchSourceJson === 'function') {
+      const source = desktopActiveSource();
+      const result = await DESKTOP.fetchSourceJson(source, path, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!result || !result.ok) {
+        const err = new Error((result && result.error) || ('保存失败（' + ((result && result.status) || 0) + '）'));
+        err.status = result ? result.status : 0;
+        err.payload = result ? result.data : null;
+        throw err;
+      }
+      return result.data || {};
     }
     const res = await fetch(API_BASE + path, {
       method: method,
@@ -70,17 +108,26 @@ import { connect as syncConnect, disconnect as syncDisconnect } from './sync.js'
     chartSelect.innerHTML = chartList.map(c => {
       const fits = seatsFitFor(c.allow_empty !== false, c.seat_count || 0, c.list_item_count || 0);
       const state = !c.has_layout ? '未设定格局' : (fits ? '已就绪' : '格局待更新');
+      const srcSuffix = (DESKTOP && c.source)
+        ? ' · ' + (c.source === 'local' ? '本地' : '云端') : '';
       return '<option value="' + c.chart_id + '"' + (c.chart_id === selectedId ? ' selected' : '') + '>'
-        + escapeHtml(c.name) + '｜' + escapeHtml(c.list_name || '名单已失效') + '（' + state + '）</option>';
+        + escapeHtml(c.name) + '｜' + escapeHtml(c.list_name || '名单已失效') + '（' + state + srcSuffix + '）</option>';
     }).join('');
   }
 
-  export async function loadChartList(preferId) {
+  export async function loadChartList(preferId, opts) {
     const data = await apiGet('/seat-charts');
-    setChartList(data.seat_charts || []);
-    const pick = preferId && chartList.some(c => c.chart_id === preferId)
-      ? preferId
-      : (chartList.length ? chartList[0].chart_id : 0);
+    let charts = data.seat_charts || [];
+    if (DESKTOP) {
+      const source = desktopActiveSource();
+      charts = charts.map(c => Object.assign({}, c, { source: source }));
+    }
+    setChartList(charts);
+    const found = preferId && chartList.some(c => c.chart_id === preferId);
+    let pick = 0;
+    if (found) pick = preferId;
+    else if (preferId && opts && opts.strict) pick = 0;
+    else pick = chartList.length ? chartList[0].chart_id : 0;
     renderChartSelect(pick);
     return pick;
   }
@@ -91,16 +138,30 @@ import { connect as syncConnect, disconnect as syncDisconnect } from './sync.js'
     // URL 同步：直接分享 / 刷新都能回到同一个座位表
     const url = new URL(window.location.href);
     url.searchParams.set('cloud_seats_id', String(chartId));
+    if (DESKTOP) {
+      const source = desktopActiveSource();
+      url.searchParams.set('source', source);
+      chartId = parseInt(chartId, 10) || chartId;
+    }
     history.replaceState(null, '', url.toString());
 
     showLoading('加载座位表…');
     try {
       const data = await apiGet('/seat-charts/' + chartId);
-      setChart(data.seat_chart);
+      const loaded = data.seat_chart || {};
+      if (DESKTOP) {
+        const active = desktopActiveSource();
+        loaded.source = active === 'local' ? 'local' : 'cloud';
+        // 以活动来源为准同步 URL 的 source 参数
+        const u = new URL(window.location.href);
+        u.searchParams.set('source', loaded.source);
+        history.replaceState(null, '', u.toString());
+      }
+      setChart(loaded);
       setListItems(data.items || []);
       const ok = presentChart();
       applyModeUI();
-      syncConnect(chartId);    // 加载成功：订阅这张表的实时同步（同表重载不重连）
+      syncConnect(chartId);    // 加载成功：订阅这张表的实时同步（同表重载不重连；本地表由适配层重写到本地 WS）
       return ok;
     } catch (err) {
       clearLayout();

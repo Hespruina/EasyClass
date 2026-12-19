@@ -9,6 +9,36 @@ const len = [...name].length;
 return len >= MIN_NAME_LENGTH && len <= MAX_NAME_LENGTH;
 }
 
+// 当前计票任务的数据源（非桌面端固定 cloud）
+function getSaveListSource() {
+    if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+        return (typeof getActiveTaskSource === 'function' ? getActiveTaskSource() : 'cloud') === 'local'
+            ? 'local' : 'cloud';
+    }
+    return 'cloud';
+}
+
+function applySaveNamesButtonLabel() {
+    if (!(typeof isDesktopApp === 'function' && isDesktopApp())) return;
+    const btn = document.getElementById('saveCloudNamesBtn');
+    if (!btn) return;
+    const span = btn.querySelector('span');
+    if (span) span.textContent = getSaveListSource() === 'local' ? '保存到本地名单' : '保存到云端名单';
+}
+
+function applySaveListModalText(source) {
+    const local = source === 'local';
+    const setText = function (selector, text) {
+        const el = document.querySelector(selector);
+        if (el) el.textContent = text;
+    };
+    setText('#saveCloudNamesModal .prompt-title', local ? '保存到本地名单' : '保存到云名单');
+    setText('#createNewListOption .save-cloud-option-desc', local ? '创建新的本地名单' : '创建新的云名单');
+    setText('#overwriteListOption .save-cloud-option-desc', local ? '选择一个已有的本地名单覆盖' : '选择一个已有的云名单覆盖');
+    const input = document.getElementById('newListNameInput');
+    if (input) input.placeholder = local ? '输入新本地名单名称' : '输入新名单名称';
+}
+
 // 渲染编辑名单的卡片
 function renderEditNameCards() {
 const names = getCurrentEditNames();
@@ -262,6 +292,7 @@ let selectedCards = new Set();
 
 // 打开编辑名单弹窗
 function openEditNamesModal() {
+applySaveNamesButtonLabel();
 // 初始化时将 appState 中的名字加载到卡片容器
 editNamesCardsContainer.innerHTML = '';
 appState.namesData.forEach((item, index) => {
@@ -344,13 +375,17 @@ function getEasyCoreApiPath() {
     return pathname.substring(0, lastSlash + 1) + '../easycore/';
 }
 
-// 打开保存云名单弹窗
+// 打开保存名单弹窗
 function openSaveCloudNamesModal() {
-    if (!(typeof isDesktopLocal === 'function' && isDesktopLocal()) &&
+    const saveSource = getSaveListSource();
+    const localTask = typeof isDesktopApp === 'function' && isDesktopApp() && saveSource === 'local';
+    if (!localTask &&
         (typeof isLoggedIn === 'undefined' || !isLoggedIn)) {
         showCustomAlert('请先登录', '提示');
         return;
     }
+    applySaveNamesButtonLabel();
+    applySaveListModalText(saveSource);
     
     saveCloudSaveMode = null;
     saveCloudSelectedListId = null;
@@ -418,22 +453,32 @@ function handleSelectOverwriteMode() {
 async function fetchExistingListsForOverwrite() {
     const container = document.getElementById('existingListContainer');
     container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">加载中...</div>';
+    const saveSource = getSaveListSource();
+    const sourceLabel = saveSource === 'local' ? '本地' : '云';
     
     try {
-        const response = await fetch(getEasyCoreApiPath() + 'api/cloud-lists/list', {
-            method: 'GET',
-            credentials: 'include'
-        });
-        
-        if (!response.ok) {
-            throw new Error('获取名单失败');
+        let lists = [];
+        if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+            const res = await desktopFetchSourceJson(saveSource, 'lists');
+            if (!res || !res.ok) throw new Error((res && res.error) || '获取名单失败');
+            const rawLists = res.data && Array.isArray(res.data.lists) ? res.data.lists : [];
+            lists = rawLists.map(function (l) {
+                return { list_id: l.id, name: l.name, item_count: l.item_count };
+            }).filter(function (l) { return l.list_id != null; });
+        } else {
+            const response = await fetch(getEasyCoreApiPath() + 'api/cloud-lists/list', {
+                method: 'GET',
+                credentials: 'include'
+            });
+            if (!response.ok) {
+                throw new Error('获取名单失败');
+            }
+            const data = await response.json();
+            lists = data.lists || [];
         }
         
-        const data = await response.json();
-        const lists = data.lists || [];
-        
         if (lists.length === 0) {
-            container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">暂无云名单</div>';
+            container.innerHTML = '<div style="text-align: center; padding: 20px; color: var(--text-dim);">暂无' + sourceLabel + '名单</div>';
             return;
         }
         
@@ -476,8 +521,10 @@ function updateSaveCloudConfirmButton() {
     }
 }
 
-// 确认保存云名单
+// 确认保存名单
 async function handleConfirmSaveCloud() {
+    const saveSource = getSaveListSource();
+    const sourceLabel = saveSource === 'local' ? '本地' : '云端';
     const names = getCurrentEditNames();
     
     if (names.length === 0) {
@@ -487,14 +534,14 @@ async function handleConfirmSaveCloud() {
 
     // 名单人数上限校验（与云端 EasyCore 一致）
     if (names.length > MAX_NAMES_COUNT) {
-        showCustomAlert(`名单人数超过上限 (${MAX_NAMES_COUNT} 人)，无法保存到云端`, '提示');
+        showCustomAlert(`名单人数超过上限 (${MAX_NAMES_COUNT} 人)，无法保存到${sourceLabel}`, '提示');
         return;
     }
 
     // 名字长度校验
     const invalidName = names.find(name => !isValidNameLength(name));
     if (invalidName) {
-        showCustomAlert(`名字「${invalidName}」长度不合规（需 ${MIN_NAME_LENGTH}-${MAX_NAME_LENGTH} 个字），无法保存到云端`, '提示');
+        showCustomAlert(`名字「${invalidName}」长度不合规（需 ${MIN_NAME_LENGTH}-${MAX_NAME_LENGTH} 个字），无法保存到${sourceLabel}`, '提示');
         return;
     }
     
@@ -514,20 +561,33 @@ async function handleConfirmSaveCloud() {
                 return;
             }
             
-            const createResponse = await fetch(getEasyCoreApiPath() + 'api/lists', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify({ name: listName })
-            });
-            
-            if (!createResponse.ok) {
-                const errorData = await createResponse.json();
-                throw new Error(errorData.error || '创建名单失败');
+            if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+                const createRes = await desktopFetchSourceJson(saveSource, 'lists', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: listName })
+                });
+                if (!createRes || !createRes.ok) {
+                    throw new Error((createRes && createRes.error) || '创建名单失败');
+                }
+                listId = createRes.data && createRes.data.list && createRes.data.list.id;
+                if (listId === undefined || listId === null) throw new Error('创建名单失败');
+            } else {
+                const createResponse = await fetch(getEasyCoreApiPath() + 'api/lists', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ name: listName })
+                });
+                
+                if (!createResponse.ok) {
+                    const errorData = await createResponse.json();
+                    throw new Error(errorData.error || '创建名单失败');
+                }
+                
+                const createData = await createResponse.json();
+                listId = createData.list.id;
             }
-            
-            const createData = await createResponse.json();
-            listId = createData.list.id;
             
         } else if (saveCloudSaveMode === 'overwrite') {
             if (!saveCloudSelectedListId) {
@@ -542,16 +602,28 @@ async function handleConfirmSaveCloud() {
         
         const items = names.map(name => ({ name: name }));
         
-        const saveResponse = await fetch(getEasyCoreApiPath() + `api/lists/${listId}/items`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ items: items })
-        });
-        
-        if (!saveResponse.ok) {
-            const errorData = await saveResponse.json();
-            throw new Error(errorData.error || '保存名单失败');
+        if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+            const saveRes = await desktopFetchSourceJson(saveSource,
+                'lists/' + encodeURIComponent(listId) + '/items', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ items: items })
+                });
+            if (!saveRes || !saveRes.ok) {
+                throw new Error((saveRes && saveRes.error) || '保存名单失败');
+            }
+        } else {
+            const saveResponse = await fetch(getEasyCoreApiPath() + `api/lists/${listId}/items`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ items: items })
+            });
+            
+            if (!saveResponse.ok) {
+                const errorData = await saveResponse.json();
+                throw new Error(errorData.error || '保存名单失败');
+            }
         }
         
         closeSaveCloudNamesModal();
@@ -559,7 +631,7 @@ async function handleConfirmSaveCloud() {
         if (typeof refreshDesktopLocalLists === 'function') refreshDesktopLocalLists();
         
     } catch (error) {
-        console.error('保存云名单失败:', error);
+        console.error('保存名单失败:', error);
         showCustomAlert('保存失败：' + error.message, '错误');
     } finally {
         setButtonBusy(confirmBtn, false);
@@ -625,7 +697,11 @@ return;
 const saveBtn = document.getElementById('saveNamesBtn');
 setButtonBusy(saveBtn, true, '保存中…');
 try {
-// 云端：后端重新按拼音排序 + 保留仍在名单里的票数 + 立即落库 + 广播给其它设备
+// 按当前任务来源：后端重新按拼音排序 + 保留仍在名单里的票数 + 立即落库 + 广播给其它设备
+if (typeof isDesktopApp === 'function' && isDesktopApp() && window.ECDesktop &&
+    typeof window.ECDesktop.setActiveSource === 'function') {
+window.ECDesktop.setActiveSource(getSaveListSource());
+}
 await CloudSync.setNames(newNames);
 updateLetterGrid();
 updateQuickSearchGrid();

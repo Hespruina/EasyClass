@@ -451,6 +451,15 @@ z-index: 1001;
 <input class="task-input" type="text" id="createTaskName" maxlength="60" placeholder="11月14日 任务2">
 </div>
 
+<div class="task-form-group hidden" id="createTargetSourceGroup">
+<label class="task-form-label">保存到</label>
+<div class="task-mode-tabs" id="createTargetSourceTabs">
+<button type="button" class="task-mode-tab active" data-target-source="cloud" id="createTargetCloud">云端</button>
+<button type="button" class="task-mode-tab" data-target-source="local" id="createTargetLocal">本地</button>
+</div>
+<div class="task-form-hint" id="createTargetSourceHint">云端任务多设备同步；本地任务保存在本机。</div>
+</div>
+
 <div class="task-form-group">
 <label class="task-form-label">完成方式</label>
 <div class="task-mode-tabs" id="createModeTabs">

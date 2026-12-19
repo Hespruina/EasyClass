@@ -190,7 +190,7 @@
     // 页面加载：先拉云端任务列表，再处理从易点名 / 云名单带回来的名单 token
     window.addEventListener('load', function () {
         (async function () {
-            // 桌面端：等本地/云端模式初选完成后再初始化数据与连接
+            // 桌面端：等适配层就绪后再初始化数据与连接
             if (typeof waitDesktopReady === 'function') await waitDesktopReady();
             ensureStarButtons();
             await bootstrapTasks();

@@ -5,8 +5,8 @@
 
 import {
   CONSOLE_URL, allowEmptySeats, arrangeBtn, backBtn, bottomBar, canvas, chart, chartList,
-  chartSelect, cloudLoaded, dragSwap, editMode, gridAlign, groups, isDesktop, isDesktopCloud,
-  isDesktopLocal, leavingForConsole, listItems, manualGrouping, nameBySeatId, opHintMouse,
+  chartSelect, cloudLoaded, dragSwap, editMode, gridAlign, groups, isDesktop,
+  leavingForConsole, listItems, manualGrouping, nameBySeatId, opHintMouse,
   opHintTouch, reloadBtn, ribbon, savedLayoutSignature, seatCountHint, seats, seatsFit, setChart,
   setChartList, setCloudLoaded, setEditMode, setLeavingForConsole, setManualSeating,
   setNameBySeatId, setSavedLayoutSignature, tabLayout, tabSeat
@@ -21,7 +21,7 @@ import { hideSearchBar } from './search.js';
 import { hideLoading, hideNotice, showLoading, toast } from './ui.js';
 import { cancelSwap, clearSwapHint, closeNamePicker, setPickedSeat } from './swap.js';
 import { endSeatDrag } from './drag.js';
-import { showCloudPlaceholder, showLocalManager } from './desktop.js';
+import { showManager } from './desktop.js';
 
   // 格局指纹：只比座位、分组、吸附，不含缩放平移（否则拖一下画布就算被改过）
   export function layoutSignature() {
@@ -136,7 +136,7 @@ import { showCloudPlaceholder, showLocalManager } from './desktop.js';
   export async function saveBeforeLeave() {
     if (!chart || !cloudLoaded) return true;   // 提示页 / 没加载成功：没有可保存的内容
     flushViewSave();   // 在途的视角改动先落盘（view-only，不与下面的保存冲突）
-    const backTarget = isDesktopLocal() ? '本地座位表列表' : '控制台';
+    const backTarget = isDesktop() ? '座位表列表' : '控制台';
 
     if (editMode) {
       if (!seats.length) return true;          // 空画布没有格局可存
@@ -177,7 +177,7 @@ import { showCloudPlaceholder, showLocalManager } from './desktop.js';
     if (leavingForConsole) return;
     setLeavingForConsole(true);
     backBtn.disabled = true;
-    const backTarget = isDesktopLocal() ? '本地座位表列表' : '控制台';
+    const backTarget = isDesktop() ? '座位表列表' : '控制台';
     let ok = true;
     try {
       ok = await saveBeforeLeave();
@@ -192,7 +192,7 @@ import { showCloudPlaceholder, showLocalManager } from './desktop.js';
     if (!ok) return;
 
     if (isDesktop()) {
-      // 桌面端不跳出应用窗口：本地模式回到内嵌管理视图，云端模式打开控制台并展示占位
+      // 桌面端不跳出应用窗口：回到应用内嵌的统一座位表管理列表（本地 + 云端）
       syncDisconnect();
       setChart(null);
       setChartList([]);
@@ -205,13 +205,10 @@ import { showCloudPlaceholder, showLocalManager } from './desktop.js';
       const url = new URL(window.location.href);
       url.searchParams.delete('cloud_seats_id');
       url.searchParams.delete('mode');
+      url.searchParams.delete('source');
       history.replaceState(null, '', url.toString());
       applyModeUI();
-      if (isDesktopLocal()) {
-        await showLocalManager();
-      } else {
-        showCloudPlaceholder(true);
-      }
+      await showManager();
       return;
     }
     window.location.href = CONSOLE_URL;
@@ -236,12 +233,9 @@ import { showCloudPlaceholder, showLocalManager } from './desktop.js';
     reloadBtn.style.display = hasChart ? '' : 'none';
     backBtn.style.display = '';
     const backLabel = backBtn.querySelector('span');
-    if (isDesktopLocal()) {
+    if (isDesktop()) {
       if (backLabel) backLabel.textContent = '返回列表';
-      backBtn.title = '返回本地座位表列表';
-    } else if (isDesktopCloud()) {
-      if (backLabel) backLabel.textContent = '返回控制台';
-      backBtn.title = '打开管理控制台的座位表列表';
+      backBtn.title = '返回座位表列表';
     } else {
       if (backLabel) backLabel.textContent = '返回控制台';
       backBtn.title = '返回 EasyCore 控制台';

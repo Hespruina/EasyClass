@@ -349,12 +349,12 @@
     });
   });
 
-  // 页面加载：先拉云端任务列表，再处理从易点名 / 云名单带回来的名单 token
+  // 页面加载：先拉任务列表，再处理从易点名 / 云名单带回来的名单 token
   window.addEventListener('load', function () {
     (async function () {
-      // 桌面端：等模式解析完成再开始取数据 / 渲染（非桌面环境 ECDesktop 不存在）
+      // 桌面端：等适配层就绪再开始取数据 / 渲染（非桌面环境 ECDesktop 不存在）
       if (window.ECDesktop && window.ECDesktop.ready && typeof window.ECDesktop.ready.then === 'function') {
-        try { await window.ECDesktop.ready; } catch (err) { /* 忽略，继续按默认模式 */ }
+        try { await window.ECDesktop.ready; } catch (err) { /* 忽略，继续加载 */ }
       }
       if (typeof initDesktopIntegration === 'function') initDesktopIntegration();
       await bootstrapTasks();

@@ -1,5 +1,5 @@
 /*
- * EasyCounter 纯云端数据层（2026-12 增量同步版）
+ * EasyCounter 数据层（2026-12 增量同步版；桌面端支持本地/云端双来源）
  *
  * 浏览器不保存任何计票数据（名单 / 票数 / 排名），全部以 counter.db 为准：
  *   - 点击时本地先 +1，操作进 outbox 队列，单请求串行批量提交；
@@ -15,6 +15,66 @@
  * 本机 sessionStorage 只放设备标识、序号与待发队列（按标签页隔离，
  * 刷新页面仍保留）；localStorage 只剩 UI 偏好（搜索模式 / 主题）。
  */
+
+// ==================== 桌面端（EasyClassDesktop）环境辅助 ====================
+
+function isDesktopApp() {
+    return !!(window.ECDesktop && window.ECDesktop.isDesktop);
+}
+
+// 桌面端：云端是否可用（不可用时只使用本地数据）
+function isDesktopCloudAvailable() {
+    if (!isDesktopApp()) return true;
+    if (typeof window.ECDesktop.isCloudAvailable === 'function') {
+        return !!window.ECDesktop.isCloudAvailable();
+    }
+    return true;
+}
+
+// 桌面端显式来源请求（不受当前活动数据源影响）；非桌面端返回 null
+function desktopFetchSourceJson(source, subpath, init) {
+    if (!isDesktopApp() || typeof window.ECDesktop.fetchSourceJson !== 'function') return null;
+    return window.ECDesktop.fetchSourceJson(source === 'local' ? 'local' : 'cloud', subpath, init);
+}
+
+// 桌面端统一名单；非桌面端返回 null
+function desktopGetUnifiedLists(options) {
+    if (!isDesktopApp() || typeof window.ECDesktop.getUnifiedLists !== 'function') return null;
+    const opts = Object.assign({}, options || {});
+    if (opts.forSource === 'local' && opts.includeCloudForLocal === undefined) {
+        opts.includeCloudForLocal = isDesktopCloudAvailable();
+    }
+    return window.ECDesktop.getUnifiedLists(opts);
+}
+
+function waitDesktopReady() {
+    if (!isDesktopApp() || !window.ECDesktop.ready ||
+        typeof window.ECDesktop.ready.then !== 'function') {
+        return Promise.resolve(null);
+    }
+    return Promise.resolve(window.ECDesktop.ready).catch(function () { return null; });
+}
+
+// 等待首次云端可用性探测完成，避免云端不可用时仍发出云端请求
+function waitDesktopCloudStatus() {
+    if (!isDesktopApp()) return Promise.resolve(true);
+    const d = window.ECDesktop;
+    if (!d.cloudReady || typeof d.cloudReady.then !== 'function') {
+        return Promise.resolve(isDesktopCloudAvailable());
+    }
+    return Promise.resolve(d.cloudReady).catch(function () {}).then(function () {
+        return isDesktopCloudAvailable();
+    });
+}
+
+function desktopSourceBadgeHtml(source) {
+    if (isDesktopApp() && window.ECDesktop && typeof window.ECDesktop.sourceBadgeHtml === 'function') {
+        return window.ECDesktop.sourceBadgeHtml(source === 'local' ? 'local' : 'cloud');
+    }
+    const s = source === 'local' ? 'local' : 'cloud';
+    return '<span class="ec-source-badge ec-source-' + s + '">' + (s === 'local' ? '本地' : '云端') + '</span>';
+}
+
 const CloudSync = (function () {
     'use strict';
 
@@ -47,6 +107,7 @@ const CloudSync = (function () {
     }
 
     async function api(path, options) {
+        await waitDesktopReady();
         const opts = options || {};
         const init = {
             method: opts.method || 'GET',
@@ -112,8 +173,16 @@ const CloudSync = (function () {
         return deviceId;
     }
 
-    function seqKey() { return SEQ_PREFIX + (taskId == null ? 'list' : taskId); }
-    function outboxKey() { return OUTBOX_PREFIX + (taskId == null ? 'list' : taskId); }
+    // 桌面端本地任务与云端任务可能使用相同的数字 id：按活动数据源隔离本地缓存键
+    function sourceKeyPrefix() {
+        if (typeof isDesktopApp === 'function' && isDesktopApp() && window.ECDesktop &&
+            typeof window.ECDesktop.getActiveSource === 'function') {
+            return window.ECDesktop.getActiveSource() === 'local' ? 'local.' : 'cloud.';
+        }
+        return '';
+    }
+    function seqKey() { return SEQ_PREFIX + sourceKeyPrefix() + (taskId == null ? 'list' : taskId); }
+    function outboxKey() { return OUTBOX_PREFIX + sourceKeyPrefix() + (taskId == null ? 'list' : taskId); }
 
     function loadSeq() {
         try {
@@ -546,7 +615,7 @@ const CloudSync = (function () {
     }
 
     function connect(nextTaskId, isReconnect) {
-        // 桌面端：等待本地/云端模式解析完成后再建连，确保 WebSocket 地址被正确改写
+        // 桌面端：等待适配层就绪后再建连，确保 WebSocket 地址按活动数据源正确改写
         if (window.ECDesktop && window.ECDesktop.ready && typeof window.ECDesktop.ready.then === 'function') {
             window.ECDesktop.ready.then(function () {
                 connectNow(nextTaskId, isReconnect);
@@ -715,7 +784,43 @@ const CloudSync = (function () {
     function resetRevision(next) {
         revision = Number(next) || 0;
         namesSignature = '';
-        // 换任务时的队列与序号在 connect() 里按新任务恢复，这里不动
+        // 换任务时的队列与序号在 connect()/attachLocalTask() 里按新任务恢复，这里不动
+    }
+
+    // 本地任务：只维持任务上下文与待发操作，不建立云端 WebSocket / 不轮询云端
+    function attachLocalTask(nextTaskId) {
+        closedByUs = true;
+        stopPing();
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        flushToken += 1;
+        inFlight = false;
+        if (socket) {
+            try { socket.onclose = null; socket.close(); } catch (e) { /* 忽略 */ }
+            socket = null;
+        }
+        const nextId = nextTaskId || null;
+        const switching = nextId !== taskId;
+        connId = null;
+        if (switching) {
+            outbox = [];
+            if (nextId) {
+                taskId = nextId;
+                ensureDeviceId();
+                loadSeq();
+                loadOutbox();
+                if (outbox.length) {
+                    repaintVotes();
+                    flush();
+                }
+            } else {
+                taskId = null;
+                seqCounter = 0;
+            }
+        } else {
+            taskId = nextId;
+        }
+        setSyncStatus('本地数据（仅保存在本机）', 'ok');
     }
 
     return {
@@ -725,7 +830,7 @@ const CloudSync = (function () {
         renameTask: renameTask, updateTask: updateTask, deleteTask: deleteTask,
         vote: vote, resetVotes: resetVotes, setNames: setNames,
         refreshCurrent: refreshCurrent,
-        connect: connect, disconnect: disconnect,
+        connect: connect, disconnect: disconnect, attachLocalTask: attachLocalTask,
         acceptTask: acceptTask, paint: paint,
         resetRevision: resetRevision, setSyncStatus: setSyncStatus,
         flush: flush,

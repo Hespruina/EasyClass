@@ -246,12 +246,12 @@
             ' · 识别耗时 ' + seconds.toFixed(1) + ' 秒 · ' +
             (SENS_META[state.sensitivity] || SENS_META.standard).label + ' ' +
             Number(data.threshold).toFixed(2);
-        if (isDesktop && source === 'local') {
-            metaText += ' · 本地模型识别';
+        if (isDesktop) {
+            metaText += source === 'local' ? ' · 本地模型识别' : ' · 云端识别';
         }
         countMeta.textContent = metaText;
         resultStatus.textContent = '识别完成 · 共 ' + data.count + ' 个红框' +
-            (isDesktop && source === 'local' ? ' · 本地模型' : '');
+            (isDesktop ? (source === 'local' ? ' · 本地模型' : ' · 云端') : '');
         document.title = data.count + ' 字 · 易字数 EasyTextCounter';
 
         overlay.setData(state.boxes, state.width, state.height);
@@ -435,6 +435,22 @@
             try { await Desktop.whenReady(); } catch (e) { /* ignore */ }
         }
         if (Desktop.getMode() === 'local_only') {
+            return {
+                source: 'local',
+                data: await TcApi.count(state.blob, {
+                    sensitivity: sensitivity,
+                    source: 'local',
+                    recordId: state.lastLocalRecordId || null
+                })
+            };
+        }
+        var cloudKnownAvailable = typeof Desktop.isCloudAvailable === 'function'
+            ? Desktop.isCloudAvailable() !== false
+            : true;
+        if (!cloudKnownAvailable) {
+            if (typeof onFallback === 'function') {
+                try { onFallback(); } catch (e) { /* ignore */ }
+            }
             return {
                 source: 'local',
                 data: await TcApi.count(state.blob, {

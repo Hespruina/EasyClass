@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="/easycore/favicon.ico" type="image/x-icon">
+<title>选择名单 - EasyCore</title>
+<link rel="preconnect" href="https://google-fonts.mirrors.sjtug.sjtu.edu.cn">
+<link rel="preconnect" href="https://fonts-gstatic-com.mirror.zhrhello.top" crossorigin>
+<link href="https://google-fonts.mirrors.sjtug.sjtu.edu.cn/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<script type="text/javascript">
+    (function(c,l,a,r,i,t,y){
+        c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+        t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+        y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    })(window, document, "clarity", "script", "y9dascui0p");
+</script>
+<style>
+    /* ============================================================
+       EasyCore 设计令牌（唯一样式真源，逐页内联复制）
+       ============================================================ */
+    :root {
+        --bg: #0f1419;
+        --surface: #161d24;
+        --surface-2: #1c242d;
+        --surface-3: #232e39;
+        --border: #29333e;
+        --border-strong: #3b4854;
+        --text: #e7edf3;
+        --text-muted: #93a1b0;
+        --text-faint: #6b7885;
+        --accent: #45f3ff;
+        --accent-ink: #062329;
+        --accent-tint: rgba(69, 243, 255, .10);
+        --accent-line: rgba(69, 243, 255, .42);
+        --danger: #e5655f;
+        --danger-tint: rgba(229, 101, 95, .10);
+        --radius-sm: 7px;
+        --radius: 10px;
+        --radius-lg: 14px;
+        --ease: cubic-bezier(.16, 1, .3, 1);
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+        font-family: 'Noto Sans SC', -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+        font-size: 14px;
+        line-height: 1.6;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        min-height: 100vh;
+        padding: 44px 20px;
+        background-color: var(--bg);
+        background-image: radial-gradient(880px 420px at 50% -12%, rgba(69, 243, 255, .055), transparent 70%);
+        background-attachment: fixed;
+        background-repeat: no-repeat;
+        color: var(--text);
+    }
+
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .container {
+        width: 100%;
+        max-width: 640px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 32px;
+    }
+
+    h2 {
+        font-size: 1.25rem;
+        font-weight: 700;
+        letter-spacing: -.01em;
+        margin-bottom: 6px;
+    }
+
+    .list-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+        gap: 12px;
+        margin-top: 22px;
+    }
+    .list-card {
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+    }
+    .list-name {
+        font-size: .9375rem;
+        font-weight: 600;
+        margin-bottom: 8px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .list-info {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        color: var(--text-muted);
+        font-size: .8125rem;
+        margin-bottom: 16px;
+    }
+    .list-info span { display: inline-flex; align-items: center; gap: 5px; }
+    .list-info svg { width: 14px; height: 14px; fill: currentColor; flex-shrink: 0; }
+
+    /* 选择按钮：JS 生成时未带 class，故按元素选择器定义为主按钮 */
+    button {
+        margin-top: auto;
+        width: 100%;
+        padding: 9px 16px;
+        border: 1px solid var(--accent);
+        border-radius: var(--radius-sm);
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-family: inherit;
+        font-size: .875rem;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        transition: background-color .15s var(--ease), border-color .15s var(--ease);
+    }
+    button:hover:not(:disabled) { background: #74f6ff; border-color: #74f6ff; }
+    button:disabled {
+        background: transparent;
+        border-color: var(--border-strong);
+        color: var(--text-faint);
+        cursor: not-allowed;
+    }
+    /* 按钮加载态（教材 09.1）：spinner + 文案，期间禁点置灰 */
+    button.btn-loading { pointer-events: none; opacity: .72; }
+    .btn-spinner {
+        display: inline-block; width: 14px; height: 14px; flex-shrink: 0;
+        border: 2px solid currentColor; border-top-color: transparent;
+        border-radius: 50%; animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .empty-state {
+        padding: 48px 20px;
+        text-align: center;
+        color: var(--text-muted);
+        font-size: .875rem;
+    }
+
+    .error-msg {
+        margin-top: 18px;
+        padding: 12px 14px;
+        border: 1px solid rgba(229, 101, 95, .4);
+        border-radius: var(--radius);
+        background: var(--danger-tint);
+        color: #ffa39e;
+        font-size: .8125rem;
+    }
+
+    .hidden { display: none !important; }
+
+    /* ---------------- 首屏加载遮罩（原三重霓虹环 -> 单环） ---------------- */
+    .loading-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background: var(--bg);
+        transition: opacity .3s ease-out, visibility .3s ease-out;
+    }
+    .loading-overlay.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+
+    .loading-content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+    }
+    .loading-spinner {
+        width: 34px;
+        height: 34px;
+        border: 2px solid var(--border-strong);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-text { color: var(--text-muted); font-size: .875rem; }
+
+    @media (max-width: 600px) {
+        body { padding: 26px 14px; }
+        .container { padding: 22px 18px; }
+        .list-grid { grid-template-columns: 1fr; }
+    }
+
+    /* ============================================================
+       动效层：入场序列 + 交互反馈
+       原则：动效只表达层级与因果，不做常驻循环装饰；
+             reduced-motion 下全部关闭。
+       ============================================================ */
+    @keyframes riseIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+    @keyframes popIn { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+
+    .container { animation: popIn .46s var(--ease) backwards; }
+
+    /* 名单卡片依次浮现；动画结束即释放 transform，避免压住 hover 上浮 */
+    .list-card { animation: riseIn .42s var(--ease) backwards; }
+    .list-card:nth-child(2) { animation-delay: .04s; }
+    .list-card:nth-child(3) { animation-delay: .08s; }
+    .list-card:nth-child(4) { animation-delay: .12s; }
+    .list-card:nth-child(5) { animation-delay: .16s; }
+    .list-card:nth-child(6) { animation-delay: .2s; }
+    .list-card:nth-child(7) { animation-delay: .24s; }
+    .list-card:nth-child(n+8) { animation-delay: .28s; }
+
+    /* 悬停上浮（中性阴影，不用彩色光晕） */
+    .list-card {
+        transition: transform .24s var(--ease), border-color .18s var(--ease),
+                    background-color .18s var(--ease), box-shadow .24s var(--ease);
+    }
+    .list-card:hover {
+        transform: translateY(-3px);
+        border-color: var(--border-strong);
+        box-shadow: 0 12px 28px -10px rgba(0, 0, 0, .62);
+    }
+
+    /* 按钮：按下有回应 */
+    button {
+        transition-property: background-color, border-color, color, transform;
+        transition-duration: .15s;
+        transition-timing-function: var(--ease);
+    }
+    button:active:not(:disabled) { transform: scale(.97); }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            animation-duration: .001ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: .001ms !important;
+        }
+    }
+</style>
+</head>
+<body>
+<div id="loadingOverlay" class="loading-overlay">
+    <div class="loading-content">
+        <div class="loading-spinner"></div>
+        <p class="loading-text">正在加载名单...</p>
+    </div>
+</div>
+
+<div class="container">
+    <h2>选择云名单</h2>
+    <div id="listContainer" class="list-grid hidden"></div>
+    <div id="emptyState" class="empty-state hidden">暂无名单，请先创建名单</div>
+    <div id="errorState" class="error-msg hidden"></div>
+</div>
+
+<script>
+    let callbackUrl = '';
+    let isProcessing = false;
+
+    const urlParams = new URLSearchParams(window.location.search);
+    callbackUrl = urlParams.get('callback_url');
+
+    if (!callbackUrl) {
+        document.getElementById('errorState').textContent = '错误：缺少 callback_url 参数';
+        document.getElementById('errorState').classList.remove('hidden');
+        showLoadingOverlay(false);
+        throw new Error('Missing callback_url param');
+    }
+
+    function showLoadingOverlay(show) {
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        if (loadingOverlay) {
+            if (show) {
+                loadingOverlay.classList.remove('hidden');
+            } else {
+                loadingOverlay.classList.add('hidden');
+            }
+        }
+    }
+
+    async function fetchLists() {
+        try {
+            const response = await fetch('/easycore/api/lists');
+            if (!response.ok) {
+                if (response.status === 401) {
+                    window.location.href = '/easycore/login?redirect=' + encodeURIComponent(window.location.pathname + window.location.search);
+                    return;
+                }
+                throw new Error('获取名单失败');
+            }
+            const data = await response.json();
+            return data.lists || [];
+        } catch (error) {
+            console.error('获取名单失败:', error);
+            throw error;
+        }
+    }
+
+    function formatTime(timestamp) {
+        if (!timestamp) return '未知';
+        const date = new Date(timestamp);
+        const now = new Date();
+        const diff = now - date;
+        const minutes = Math.floor(diff / 60000);
+        const hours = Math.floor(diff / 3600000);
+        const days = Math.floor(diff / 86400000);
+
+        if (minutes < 1) return '刚刚';
+        if (minutes < 60) return `${minutes}分钟前`;
+        if (hours < 24) return `${hours}小时前`;
+        if (days < 7) return `${days}天前`;
+
+        return date.toLocaleDateString('zh-CN', {
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit'
+        });
+    }
+
+    const SVG_PEOPLE = '<svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>';
+    const SVG_CLOCK = '<svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>';
+
+    function renderLists(lists) {
+        const container = document.getElementById('listContainer');
+        const emptyState = document.getElementById('emptyState');
+
+        if (!lists || lists.length === 0) {
+            emptyState.classList.remove('hidden');
+            container.classList.add('hidden');
+            return;
+        }
+
+        emptyState.classList.add('hidden');
+        container.classList.remove('hidden');
+
+        container.innerHTML = lists.map(list => `
+            <div class="list-card" data-list-id="${list.id}">
+                <div class="list-name">${escapeHtml(list.name)}</div>
+                <div class="list-info">
+                    <span>${SVG_PEOPLE}${list.item_count || 0} 人</span>
+                    <span>${SVG_CLOCK}${formatTime(list.updated_at)}</span>
+                </div>
+                <button onclick="pickList(${list.id})" id="btn-${list.id}">选择此名单</button>
+            </div>
+        `).join('');
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    async function pickList(listId) {
+        if (isProcessing) return;
+        isProcessing = true;
+
+        const button = document.getElementById(`btn-${listId}`);
+        if (button) {
+            button.disabled = true;
+            button.classList.add('btn-loading');
+            button.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>选择中...</span>';
+        }
+
+        try {
+            const pickUrl = `/easycore/api/cloud-lists/pick?list_id=${encodeURIComponent(listId)}&callback_url=${encodeURIComponent(callbackUrl)}`;
+            const response = await fetch(pickUrl);
+
+            if (!response.ok) {
+                throw new Error('选择名单失败');
+            }
+
+            const data = await response.json();
+            if (data.redirect_url) {
+                window.location.href = data.redirect_url;
+            } else {
+                throw new Error('未获取到跳转链接');
+            }
+        } catch (error) {
+            console.error('选择名单失败:', error);
+            if (button) {
+                button.disabled = false;
+                button.classList.remove('btn-loading');
+                button.textContent = '选择此名单';
+            }
+            isProcessing = false;
+            document.getElementById('errorState').textContent = '选择失败：' + error.message;
+            document.getElementById('errorState').classList.remove('hidden');
+        }
+    }
+
+    window.onload = async () => {
+        showLoadingOverlay(true);
+        document.getElementById('errorState').classList.add('hidden');
+
+        try {
+            const lists = await fetchLists();
+            renderLists(lists);
+        } catch (error) {
+            document.getElementById('errorState').textContent = '加载失败：' + error.message;
+            document.getElementById('errorState').classList.remove('hidden');
+        } finally {
+            showLoadingOverlay(false);
+        }
+    };
+</script>
+</body>
+</html>

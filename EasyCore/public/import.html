@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>从 forteachers 导入数据 · EasyCore</title>
+    <link rel="icon" href="/easycore/favicon.ico" type="image/x-icon">
+    <meta name="author" content="Hespruina">
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="preconnect" href="https://google-fonts.mirrors.sjtug.sjtu.edu.cn">
+    <link href="https://google-fonts.mirrors.sjtug.sjtu.edu.cn/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        /* ============================================================
+           EasyCore 设计令牌（唯一样式真源，逐页内联复制）
+           基调：深色石板底 + 单一青色强调。
+           禁用：发光投影、毛玻璃、动画光晕/星点、卡通手写字体。
+           ============================================================ */
+        :root {
+            --bg: #0f1419;
+            --surface: #161d24;
+            --surface-2: #1c242d;
+            --surface-3: #232e39;
+            --border: #29333e;
+            --border-strong: #3b4854;
+            --text: #e7edf3;
+            --text-muted: #93a1b0;
+            --text-faint: #7e8b98;
+            --accent: #45f3ff;
+            --accent-ink: #062329;
+            --accent-tint: rgba(69, 243, 255, .10);
+            --accent-line: rgba(69, 243, 255, .42);
+            --success: #46b17b;
+            --success-tint: rgba(70, 177, 123, .12);
+            --warning: #d9a441;
+            --warning-tint: rgba(217, 164, 65, .12);
+            --danger: #e5655f;
+            --danger-tint: rgba(229, 101, 95, .10);
+            --radius-sm: 4px;
+            --radius: 8px;
+            --radius-modal: 16px;
+            --shadow: 0 16px 40px rgba(0, 0, 0, .5);
+            --ease: cubic-bezier(.16, 1, .3, 1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes overlayIn { from { background-color: rgba(6, 9, 12, 0); } to { background-color: rgba(6, 9, 12, .72); } }
+        @keyframes panelIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+        body {
+            font-family: 'Noto Sans SC', -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+            font-size: 14px;
+            line-height: 1.6;
+            background-color: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+        }
+
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        .topbar {
+            display: flex; align-items: center; gap: 16px;
+            padding: 14px 24px;
+            border-bottom: 1px solid var(--border);
+            background: var(--surface);
+            position: sticky; top: 0; z-index: 10;
+        }
+        .back {
+            color: var(--text-muted); text-decoration: none; font-size: 13px;
+            border: 1px solid var(--border); border-radius: var(--radius-sm);
+            padding: 5px 10px; transition: color .15s, border-color .15s;
+        }
+        .back:hover { color: var(--accent); border-color: var(--accent-line); }
+        .brand { font-size: 13px; color: var(--text-faint); letter-spacing: .04em; }
+
+        .wrap { max-width: 860px; margin: 0 auto; padding: 32px 24px 80px; }
+
+        .hero { margin-bottom: 24px; }
+        .hero h1 { font-size: 22px; font-weight: 700; letter-spacing: .01em; }
+        .hero p { margin-top: 8px; color: var(--text-muted); font-size: 13px; }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 24px;
+            margin-bottom: 18px;
+        }
+        .card h2 { font-size: 15px; font-weight: 500; margin-bottom: 4px; }
+        .card .sub { color: var(--text-faint); font-size: 12px; margin-bottom: 16px; }
+
+        .field { display: block; margin-bottom: 14px; }
+        .field span { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+        .field input {
+            width: 100%; padding: 10px 12px;
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--text); font-size: 14px; font-family: inherit;
+            transition: border-color .15s;
+        }
+        .field input:focus { border-color: var(--accent-line); outline: none; }
+
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+            padding: 9px 18px;
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-sm);
+            background: var(--surface-2);
+            color: var(--text);
+            font-size: 13px; font-family: inherit;
+            cursor: pointer;
+            transition: background .15s, border-color .15s, color .15s;
+        }
+        .btn:hover:not(:disabled) { border-color: var(--accent-line); color: var(--accent); }
+        .btn:disabled { opacity: .55; cursor: not-allowed; }
+        .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 500; }
+        .btn-primary:hover:not(:disabled) { background: #6ff6ff; border-color: #6ff6ff; color: var(--accent-ink); }
+        .btn-ghost { background: transparent; }
+        .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+        .spinner {
+            width: 14px; height: 14px; border-radius: 50%;
+            border: 2px solid rgba(6, 35, 41, .35);
+            border-top-color: var(--accent-ink);
+            animation: spin .8s linear infinite;
+        }
+        .spinner-dark { border: 2px solid var(--border-strong); border-top-color: var(--accent); }
+
+        .msg { margin-top: 14px; font-size: 13px; padding: 10px 12px; border-radius: var(--radius-sm); display: none; }
+        .msg.show { display: block; }
+        .msg.error { background: var(--danger-tint); color: #f2a09c; border: 1px solid rgba(229, 101, 95, .35); }
+        .msg.info { background: var(--accent-tint); color: #a8f3f9; border: 1px solid var(--accent-line); }
+
+        .hint { color: var(--text-faint); font-size: 12px; margin-top: 14px; line-height: 1.7; }
+        .hint strong { color: var(--text-muted); font-weight: 500; }
+
+        /* ---------- 模态框 ---------- */
+        .overlay {
+            position: fixed; inset: 0; z-index: 100;
+            background: rgba(6, 9, 12, .72);
+            display: flex; align-items: center; justify-content: center;
+            padding: 20px;
+            animation: overlayIn .18s var(--ease);
+        }
+        .overlay[hidden] { display: none; }
+
+        .modal {
+            width: min(760px, 100%);
+            max-height: min(88vh, 900px);
+            background: var(--surface);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-modal);
+            box-shadow: var(--shadow);
+            display: flex; flex-direction: column;
+            animation: panelIn .22s var(--ease);
+            overflow: hidden;
+        }
+        .modal-head { padding: 20px 24px 14px; border-bottom: 1px solid var(--border); }
+        .modal-head h3 { font-size: 16px; font-weight: 500; }
+        .modal-head p { color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+        .modal-body { padding: 16px 24px; overflow-y: auto; flex: 1; }
+        .modal-foot {
+            padding: 14px 24px; border-top: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        }
+
+        .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+        .toolbar .count { color: var(--text-faint); font-size: 12px; margin-left: auto; }
+
+        .class-list { display: flex; flex-direction: column; gap: 8px; }
+        .class-row {
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            background: var(--surface-2);
+            padding: 12px 14px;
+        }
+        .class-row.off { opacity: .55; }
+        .class-head { display: flex; align-items: flex-start; gap: 10px; }
+        .class-row input[type="checkbox"] {
+            width: 15px; height: 15px; margin-top: 3px;
+            accent-color: var(--accent); cursor: pointer; flex: none;
+        }
+        .class-title { font-size: 14px; font-weight: 500; }
+        .class-meta { color: var(--text-faint); font-size: 12px; margin-top: 2px; }
+        .class-toggles { display: flex; gap: 14px; margin-top: 10px; padding-left: 25px; flex-wrap: wrap; }
+        .class-toggles label {
+            display: inline-flex; align-items: center; gap: 5px;
+            font-size: 12px; color: var(--text-muted); cursor: pointer;
+        }
+        .class-toggles input { accent-color: var(--accent); cursor: pointer; }
+        .class-toggles label.disabled { opacity: .45; cursor: not-allowed; }
+        .class-warn { margin-top: 8px; padding-left: 25px; }
+        .class-warn div { font-size: 12px; color: var(--warning); line-height: 1.6; }
+
+        .offset-box {
+            margin-top: 18px; padding: 14px;
+            border: 1px solid var(--border); border-radius: var(--radius-sm);
+            background: var(--surface-2);
+        }
+        .offset-box .title { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+        .offset-box .desc { font-size: 12px; color: var(--text-faint); margin-bottom: 10px; }
+        .offset-opts { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+        .offset-opts label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+        .offset-opts input[type="radio"] { accent-color: var(--accent); cursor: pointer; }
+        .ratio-inputs { display: none; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+        .ratio-inputs.show { display: inline-flex; }
+        .ratio-inputs input {
+            width: 56px; padding: 5px 8px; text-align: center;
+            background: var(--surface-3); border: 1px solid var(--border);
+            border-radius: var(--radius-sm); color: var(--text); font-family: inherit; font-size: 13px;
+        }
+
+        /* ---------- 结果 ---------- */
+        .result-row {
+            display: flex; align-items: baseline; gap: 8px;
+            padding: 10px 0; border-bottom: 1px solid var(--border);
+            font-size: 13px;
+        }
+        .result-row:last-child { border-bottom: none; }
+        .result-row .name { font-weight: 500; }
+        .result-row .detail { color: var(--text-muted); font-size: 12px; }
+        .result-err { color: #f2a09c; font-size: 12px; margin-top: 4px; }
+        .totals {
+            display: flex; flex-wrap: wrap; gap: 8px 20px;
+            padding: 14px; margin-bottom: 14px;
+            background: var(--success-tint);
+            border: 1px solid rgba(70, 177, 123, .3);
+            border-radius: var(--radius-sm);
+            font-size: 13px;
+        }
+        .totals b { color: var(--success); }
+
+        @media (max-width: 620px) {
+            .wrap { padding: 20px 14px 60px; }
+            .card { padding: 18px; }
+            .modal { max-height: 92vh; }
+            .modal-body { padding: 12px 16px; }
+            .modal-head, .modal-foot { padding-left: 16px; padding-right: 16px; }
+            .class-toggles, .class-warn { padding-left: 0; }
+        }
+    </style>
+</head>
+<body>
+<div class="topbar">
+    <a class="back" href="/easycore/">← 返回控制台</a>
+    <div class="brand">EasyCore · 数据导入</div>
+</div>
+
+<div class="wrap">
+    <div class="hero">
+        <h1>从 forteachers.top 导入您的数据</h1>
+        <p>名单（forteachers 里的“班级”）、小组与组长职位、座位表、积分表与积分历史，一次性搬进 EasyCore。</p>
+    </div>
+
+    <section class="card" id="loginCard" hidden>
+        <h2>1. 连接 forteachers</h2>
+        <p class="sub">用您在 forteachers.top 的账号登录，EasyCore 代为读取数据。</p>
+        <label class="field">
+            <span>邮箱</span>
+            <input id="ftEmail" type="email" autocomplete="username" placeholder="you@example.com">
+        </label>
+        <label class="field">
+            <span>密码</span>
+            <input id="ftPassword" type="password" autocomplete="current-password" placeholder="forteachers 登录密码">
+        </label>
+        <button class="btn btn-primary" id="connectBtn" type="button">连接并读取数据</button>
+        <div class="msg" id="loginMsg"></div>
+        <p class="hint">
+            凭据只在本次读取中使用，<strong>不会保存到数据库</strong>；读取完成后由您在前面的选择框里决定导入哪些数据。<br>
+            读取过程以真实浏览器的加密与请求特征访问 forteachers（不落任何 cookie）。
+        </p>
+    </section>
+
+    <section class="card" id="blockedCard" hidden>
+        <h2>请先登录 EasyCore 正式账号</h2>
+        <p class="sub">导入会把数据写进当前账号，游客账号闲置数小时后会被清理，因此这里要求正式账号。</p>
+        <button class="btn btn-primary" id="goLoginBtn" type="button">去登录</button>
+    </section>
+
+    <section class="card" id="resultCard" hidden>
+        <h2>导入结果</h2>
+        <p class="sub" id="resultSub"></p>
+        <div id="resultBody"></div>
+    </section>
+</div>
+
+<div class="overlay" id="selectOverlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="selectTitle">
+        <div class="modal-head">
+            <h3 id="selectTitle">选择要导入的内容</h3>
+            <p id="selectSub">读取成功。勾选要导入的班级，并决定每个班导入哪些数据。</p>
+        </div>
+        <div class="modal-body">
+            <div class="toolbar">
+                <button class="btn btn-sm" id="selectAllBtn" type="button">全选</button>
+                <button class="btn btn-sm" id="selectNoneBtn" type="button">全不选</button>
+                <span class="count" id="selectCount"></span>
+            </div>
+            <div class="class-list" id="selectList"></div>
+
+            <div class="offset-box">
+                <div class="title">积分表抵扣模式</div>
+                <div class="desc">forteachers 的加分与扣分是分开累计的。导入时可按您习惯的口径，把“正分抵掉负分”。</div>
+                <div class="offset-opts">
+                    <label><input type="radio" name="offsetMode" value="none" checked> 不抵扣（各自累计）</label>
+                    <label><input type="radio" name="offsetMode" value="direct"> 1:1 抵扣</label>
+                    <label><input type="radio" name="offsetMode" value="ratio"> 自定义比例</label>
+                    <span class="ratio-inputs" id="ratioInputs">
+                        <input id="ratioPlus" type="number" min="1" max="1000" value="2"> 分加分抵
+                        <input id="ratioMinus" type="number" min="1" max="1000" value="1"> 分扣分
+                    </span>
+                </div>
+            </div>
+            <div class="msg" id="execMsg"></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>
+            <button class="btn btn-primary" id="importBtn" type="button">开始导入</button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    var API = '/easycore/api';
+    var state = { token: null, preview: null };
+
+    var el = {};
+    ['loginCard', 'blockedCard', 'resultCard', 'resultSub', 'resultBody', 'ftEmail', 'ftPassword',
+     'connectBtn', 'loginMsg', 'goLoginBtn', 'selectOverlay', 'selectAllBtn', 'selectNoneBtn',
+     'selectCount', 'selectList', 'importBtn', 'cancelBtn', 'execMsg', 'ratioInputs',
+     'ratioPlus', 'ratioMinus', 'selectSub'].forEach(function (id) {
+        el[id] = document.getElementById(id);
+    });
+
+    /* ---------------- 工具 ---------------- */
+
+    function showMsg(node, text, kind) {
+        if (!node) { return; }
+        node.textContent = text || '';
+        node.className = 'msg' + (text ? ' show ' + (kind || 'info') : '');
+    }
+
+    function busy(button, on, label) {
+        if (!button) { return; }
+        if (on) {
+            button.dataset.label = button.textContent;
+            button.disabled = true;
+            button.textContent = '';
+            var sp = document.createElement('span');
+            sp.className = 'spinner' + (button.classList.contains('btn-primary') ? '' : ' spinner-dark');
+            button.appendChild(sp);
+            var t = document.createElement('span');
+            t.textContent = label || '处理中…';
+            button.appendChild(t);
+        } else {
+            button.disabled = false;
+            button.textContent = button.dataset.label || label || '确定';
+        }
+    }
+
+    function apiSend(path, body) {
+        return fetch(API + path, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
+                if (!res.ok) {
+                    var err = new Error((data && data.error) || ('请求失败（' + res.status + '）'));
+                    err.status = res.status;
+                    throw err;
+                }
+                return data;
+            });
+        });
+    }
+
+    function text(tag, className, value) {
+        var node = document.createElement(tag);
+        if (className) { node.className = className; }
+        if (value !== undefined && value !== null) { node.textContent = String(value); }
+        return node;
+    }
+
+    /* ---------------- 登录态 ---------------- */
+
+    function checkLogin() {
+        return fetch(API + '/user', { credentials: 'same-origin' })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (user) {
+                if (user && !user.is_guest) {
+                    el.loginCard.hidden = false;
+                    el.ftEmail.focus();
+                    return;
+                }
+                el.blockedCard.hidden = false;
+            })
+            .catch(function () { el.blockedCard.hidden = false; });
+    }
+
+    el.goLoginBtn.addEventListener('click', function () {
+        window.location.href = '/easycore/login';
+    });
+
+    /* ---------------- 连接 forteachers ---------------- */
+
+    el.connectBtn.addEventListener('click', function () {
+        var email = (el.ftEmail.value || '').trim();
+        var password = el.ftPassword.value || '';
+        if (!email || email.indexOf('@') < 0) {
+            showMsg(el.loginMsg, '请填写 forteachers 登录邮箱', 'error');
+            el.ftEmail.focus();
+            return;
+        }
+        if (!password) {
+            showMsg(el.loginMsg, '请填写 forteachers 密码', 'error');
+            el.ftPassword.focus();
+            return;
+        }
+        showMsg(el.loginMsg, '');
+        busy(el.connectBtn, true, '正在登录 forteachers 并读取数据…');
+        apiSend('/import/forteachers/login', { email: email, password: password })
+            .then(function (data) {
+                state.token = data.token;
+                state.preview = data.preview || { classes: [], totals: {} };
+                el.ftPassword.value = '';
+                renderSelect();
+                el.selectOverlay.hidden = false;
+            })
+            .catch(function (err) {
+                if (err.status === 400 && /登录正式账号/.test(err.message || '')) {
+                    el.blockedCard.hidden = false;
+                    el.loginCard.hidden = true;
+                    return;
+                }
+                showMsg(el.loginMsg, err.message || '连接失败，请稍后重试', 'error');
+            })
+            .then(function () { busy(el.connectBtn, false, '连接并读取数据'); });
+    });
+
+    el.ftPassword.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); el.connectBtn.click(); }
+    });
+
+    /* ---------------- 选择性导入模态框 ---------------- */
+
+    var rows = [];
+
+    function renderSelect() {
+        var preview = state.preview;
+        var totals = preview.totals || {};
+        el.selectSub.textContent = '读取成功（账号 ' + ((preview.account && preview.account.email) || '')
+            + '）：共 ' + (totals.classes || 0) + ' 个班 / ' + (totals.students || 0) + ' 名学生 / '
+            + (totals.records || 0) + ' 条积分记录。勾选要导入的班级。';
+        el.selectList.textContent = '';
+        rows = [];
+
+        (preview.classes || []).forEach(function (cls) {
+            var row = buildRow(cls);
+            rows.push(row);
+            el.selectList.appendChild(row.node);
+        });
+
+        if (!rows.length) {
+            var empty = document.createElement('div');
+            empty.className = 'class-row';
+            empty.textContent = '这个 forteachers 账号下还没有班级，没有可导入的数据。';
+            el.selectList.appendChild(empty);
+        }
+
+        updateCount();
+    }
+
+    function buildRow(cls) {
+        var node = document.createElement('div');
+        node.className = 'class-row';
+
+        var head = document.createElement('div');
+        head.className = 'class-head';
+        var main = document.createElement('input');
+        main.type = 'checkbox';
+        main.checked = cls.student_count > 0;
+        main.disabled = cls.student_count === 0;
+        head.appendChild(main);
+
+        var info = document.createElement('div');
+        info.appendChild(text('div', 'class-title', cls.name));
+        var meta = '学生 ' + cls.student_count + ' 人 · 小组 ' + cls.group_count + ' 个';
+        if (cls.seat && cls.seat.columns) {
+            meta += ' · 座位 ' + cls.seat.rows + '×' + cls.seat.columns
+                + '（已排 ' + cls.seat.seated + ' 人）';
+        }
+        meta += ' · 积分记录 ' + cls.record_count + ' 条';
+        info.appendChild(text('div', 'class-meta', meta));
+        head.appendChild(info);
+        node.appendChild(head);
+
+        var toggles = document.createElement('div');
+        toggles.className = 'class-toggles';
+        var groupToggle = makeToggle('小组', cls.group_count > 0, 'forteachers 里没有小组');
+        var seatToggle = makeToggle('座位表', !(cls.seat && cls.seat.too_many),
+            cls.seat && cls.seat.too_many ? '人数超过座位表上限' : '');
+        var scoreToggle = makeToggle('积分', true, '');
+        toggles.appendChild(groupToggle.label);
+        toggles.appendChild(seatToggle.label);
+        toggles.appendChild(scoreToggle.label);
+        node.appendChild(toggles);
+
+        if (cls.warnings && cls.warnings.length) {
+            var warn = document.createElement('div');
+            warn.className = 'class-warn';
+            cls.warnings.forEach(function (w) { warn.appendChild(text('div', null, '· ' + w)); });
+            node.appendChild(warn);
+        }
+
+        main.addEventListener('change', function () {
+            node.classList.toggle('off', !main.checked);
+            updateCount();
+        });
+
+        return { node: node, cls: cls, main: main, groups: groupToggle.input,
+                 seats: seatToggle.input, scores: scoreToggle.input };
+    }
+
+    function makeToggle(labelText, enabled, disabledHint) {
+        var label = document.createElement('label');
+        if (!enabled) { label.className = 'disabled'; }
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = !!enabled;
+        input.disabled = !enabled;
+        if (disabledHint) { label.title = disabledHint; }
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(labelText));
+        return { label: label, input: input };
+    }
+
+    function updateCount() {
+        var picked = rows.filter(function (r) { return r.main.checked; });
+        var students = picked.reduce(function (sum, r) { return sum + (r.cls.student_count || 0); }, 0);
+        el.selectCount.textContent = '已选 ' + picked.length + ' / ' + rows.length + ' 个班 · '
+            + students + ' 名学生';
+        el.importBtn.disabled = picked.length === 0;
+    }
+
+    el.selectAllBtn.addEventListener('click', function () {
+        rows.forEach(function (r) {
+            if (r.main.disabled) { return; }
+            r.main.checked = true;
+            r.node.classList.remove('off');
+        });
+        updateCount();
+    });
+
+    el.selectNoneBtn.addEventListener('click', function () {
+        rows.forEach(function (r) { r.main.checked = false; r.node.classList.add('off'); });
+        updateCount();
+    });
+
+    el.cancelBtn.addEventListener('click', function () {
+        el.selectOverlay.hidden = true;
+        showMsg(el.execMsg, '');
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="offsetMode"]'), function (radio) {
+        radio.addEventListener('change', function () {
+            var checked = document.querySelector('input[name="offsetMode"]:checked');
+            el.ratioInputs.classList.toggle('show', !!checked && checked.value === 'ratio');
+        });
+    });
+
+    el.importBtn.addEventListener('click', function () {
+        var picked = rows.filter(function (r) { return r.main.checked; });
+        if (!picked.length) { return; }
+        var checked = document.querySelector('input[name="offsetMode"]:checked');
+        var mode = checked ? checked.value : 'none';
+        var plus = parseInt(el.ratioPlus.value, 10);
+        var minus = parseInt(el.ratioMinus.value, 10);
+
+        if (mode === 'ratio' && (!(plus >= 1) || !(minus >= 1))) {
+            showMsg(el.execMsg, '自定义比例下，加分与扣分两端都必须是不小于 1 的整数', 'error');
+            return;
+        }
+
+        var payload = {
+            token: state.token,
+            offset_mode: mode,
+            offset_plus: plus,
+            offset_minus: minus,
+            classes: picked.map(function (r) {
+                return {
+                    class_id: r.cls.class_id,
+                    groups: !!(r.groups.checked && !r.groups.disabled),
+                    seats: !!(r.seats.checked && !r.seats.disabled),
+                    scores: !!(r.scores.checked && !r.scores.disabled)
+                };
+            })
+        };
+
+        showMsg(el.execMsg, '');
+        busy(el.importBtn, true, '正在导入…');
+        apiSend('/import/forteachers/execute', payload)
+            .then(function (data) {
+                el.selectOverlay.hidden = true;
+                state.token = null;
+                renderResult(data);
+            })
+            .catch(function (err) {
+                showMsg(el.execMsg, err.message || '导入失败，请稍后重试', 'error');
+            })
+            .then(function () { busy(el.importBtn, false, '开始导入'); });
+    });
+
+    /* ---------------- 结果 ---------------- */
+
+    function renderResult(data) {
+        var totals = data.totals || {};
+        el.resultCard.hidden = false;
+        el.resultSub.textContent = '以下内容已写入当前账号，可在控制台的对应标签页里查看。';
+        el.resultBody.textContent = '';
+
+        var box = document.createElement('div');
+        box.className = 'totals';
+        [
+            ['名单', totals.lists],
+            ['学生', totals.students],
+            ['小组包', totals.group_packages],
+            ['小组', totals.groups],
+            ['座位表', totals.seat_charts],
+            ['已排座', totals.seated],
+            ['积分表', totals.score_tables],
+            ['积分流水', totals.ledger_rows]
+        ].forEach(function (pair) {
+            var item = document.createElement('span');
+            item.appendChild(document.createTextNode(pair[0] + ' '));
+            var b = document.createElement('b');
+            b.textContent = String(pair[1] || 0);
+            item.appendChild(b);
+            box.appendChild(item);
+        });
+        el.resultBody.appendChild(box);
+
+        (data.imported || []).forEach(function (item) {
+            var row = document.createElement('div');
+            row.className = 'result-row';
+            row.appendChild(text('span', 'name', item.name));
+            var bits = [];
+            if (item.students) { bits.push('学生 ' + item.students); }
+            if (item.groups && item.groups.created) { bits.push('小组 ' + (item.groups.groups || 0)); }
+            if (item.seat_chart_id) { bits.push('座位表（已排 ' + (item.seated || 0) + ' 人）'); }
+            if (item.score) {
+                bits.push('积分流水 ' + (item.score.ledger_rows || 0) + ' 条'
+                    + (item.score.offset_rows ? '（含抵消 ' + item.score.offset_rows + ' 条）' : ''));
+            }
+            row.appendChild(text('span', 'detail', bits.join(' · ')));
+            el.resultBody.appendChild(row);
+            (item.warnings || []).forEach(function (w) {
+                row.appendChild(text('div', 'result-err', '· ' + w));
+            });
+        });
+
+        (data.errors || []).forEach(function (err) {
+            var row = document.createElement('div');
+            row.className = 'result-row';
+            row.appendChild(text('span', 'name', err.name || err.class_id || '未知班级'));
+            row.appendChild(text('div', 'result-err', err.error || '导入失败'));
+            el.resultBody.appendChild(row);
+        });
+
+        el.resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    checkLogin();
+})();
+</script>
+</body>
+</html>

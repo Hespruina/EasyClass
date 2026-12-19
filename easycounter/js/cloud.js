@@ -326,6 +326,10 @@ const CloudSync = (function () {
     function renameTask(id, name) {
         return api('api/counter/tasks/' + id, { method: 'PUT', body: { name: name } });
     }
+    // 编辑信息 / 换绑名单（PUT 支持 name 与 list_id；list_id 为 null 表示解绑）
+    function updateTask(id, patch) {
+        return api('api/counter/tasks/' + id, { method: 'PUT', body: patch || {} });
+    }
     function deleteTask(id) { return api('api/counter/tasks/' + id, { method: 'DELETE' }); }
 
     // reset / set_names 这类「绝对操作」：覆盖掉在途的加/减票，单笔提交
@@ -542,6 +546,17 @@ const CloudSync = (function () {
     }
 
     function connect(nextTaskId, isReconnect) {
+        // 桌面端：等待本地/云端模式解析完成后再建连，确保 WebSocket 地址被正确改写
+        if (window.ECDesktop && window.ECDesktop.ready && typeof window.ECDesktop.ready.then === 'function') {
+            window.ECDesktop.ready.then(function () {
+                connectNow(nextTaskId, isReconnect);
+            });
+            return;
+        }
+        connectNow(nextTaskId, isReconnect);
+    }
+
+    function connectNow(nextTaskId, isReconnect) {
         const id = (nextTaskId === undefined) ? taskId : nextTaskId;
         const nextId = id || null;
         const switching = nextId !== taskId;
@@ -707,7 +722,7 @@ const CloudSync = (function () {
         api: api,
         apiBaseForImport: function (path) { return apiBase() + path; },
         listTasks: listTasks, createTask: createTask, getTask: getTask,
-        renameTask: renameTask, deleteTask: deleteTask,
+        renameTask: renameTask, updateTask: updateTask, deleteTask: deleteTask,
         vote: vote, resetVotes: resetVotes, setNames: setNames,
         refreshCurrent: refreshCurrent,
         connect: connect, disconnect: disconnect,

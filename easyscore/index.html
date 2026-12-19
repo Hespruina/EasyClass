@@ -112,6 +112,36 @@
     </div>
   </div>
 
+  <!-- 本地模式：积分表管理 -->
+  <div class="view-panel" id="manage-panel">
+    <div class="manage-inner">
+      <div class="manage-head">
+        <div>
+          <h2 class="manage-title">本地积分表</h2>
+          <p class="manage-sub" id="manageSub">共 0 个本地积分表</p>
+        </div>
+        <div class="manage-actions">
+          <button id="manageRefreshBtn" class="m-btn" type="button">刷新</button>
+          <button id="manageListsBtn" class="m-btn" type="button">管理本地名单</button>
+          <button id="manageCreateBtn" class="m-btn primary" type="button">新建积分表</button>
+        </div>
+      </div>
+      <div id="manageList" class="manage-list"></div>
+    </div>
+  </div>
+
+  <!-- 云端模式桌面端：已打开管理控制台占位 -->
+  <div class="view-panel" id="desktop-placeholder-panel">
+    <div class="desktop-placeholder">
+      <h2>已在管理控制台打开积分表列表</h2>
+      <p>请在管理控制台的「积分表」页面选择要打开的积分表；也可以点击下方按钮重新打开管理控制台，或刷新本页面。</p>
+      <div class="dp-actions">
+        <button id="dpOpenConsole" class="m-btn primary" type="button">重新打开管理控制台</button>
+        <button id="dpReload" class="m-btn" type="button">刷新</button>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <!-- 操作模态框 -->
@@ -151,6 +181,87 @@
 
 <!-- 历史理由 · 独立悬浮窗（浮在模态框旁边，不遮挡底部按钮） -->
 <div class="reason-history" id="reasonHistory" role="listbox" aria-label="历史理由"></div>
+
+<!-- 本地模式：新建 / 编辑积分表 -->
+<div class="modal-overlay table-form-overlay" id="tableFormModal">
+  <div class="table-form-modal">
+    <div class="tf-head">
+      <div class="tf-title" id="tableFormTitle">创建积分表</div>
+      <button class="tf-close" id="tableFormClose" type="button" title="关闭">×</button>
+    </div>
+    <div class="tf-field">
+      <label class="tf-label" for="tableNameInput">积分表名称</label>
+      <input type="text" class="tf-input" id="tableNameInput" maxlength="30" placeholder="如：三年二班 · 积分" autocomplete="off">
+    </div>
+    <div class="tf-field">
+      <label class="tf-label" for="tableListSelect">绑定的本地名单</label>
+      <div class="tf-list-row">
+        <select class="tf-select" id="tableListSelect"></select>
+        <button class="m-btn" id="tableListManageBtn" type="button" title="管理本地名单">管理本地名单</button>
+      </div>
+    </div>
+    <div class="tf-field">
+      <label class="tf-label" for="tableGroupSelect">小组分类（可选）</label>
+      <select class="tf-select" id="tableGroupSelect"></select>
+      <div class="tf-note">绑定小组包后，积分操作页可切换「按小组」查看；只能选与上面同一份名单的小组包。</div>
+    </div>
+    <div class="tf-field">
+      <label class="tf-label" for="tableOffsetMode">抵消模式</label>
+      <select class="tf-select" id="tableOffsetMode">
+        <option value="none">加分不可抵消扣分</option>
+        <option value="direct">加分可直接抵消扣分（1:1）</option>
+        <option value="ratio">加分按比例抵消扣分</option>
+      </select>
+      <div class="tf-row" id="tableRatioRow" style="display:none;">
+        <span>每</span>
+        <input type="number" class="tf-input" id="tableRatioPlus" min="1" step="1" value="2">
+        <span>分加分 抵消</span>
+        <input type="number" class="tf-input" id="tableRatioMinus" min="1" step="1" value="2">
+        <span>分扣分</span>
+        <div class="tf-note" style="width:100%;">加分分数与扣分分数都要填，学生同时攒够两者时自动抵消。</div>
+      </div>
+    </div>
+    <div class="tf-field">
+      <label class="tf-label" for="tableCycle">归档周期</label>
+      <select class="tf-select" id="tableCycle">
+        <option value="manual">手动归档</option>
+        <option value="week">自然周</option>
+        <option value="month">自然月</option>
+        <option value="year">自然年</option>
+        <option value="lunar">中国传统年</option>
+        <option value="days">指定天数</option>
+      </select>
+      <div class="tf-row" id="tableDaysRow" style="display:none;">
+        <span>每</span>
+        <input type="number" class="tf-input" id="tableDays" min="1" step="1" value="7">
+        <span>天归档一次</span>
+      </div>
+    </div>
+    <div class="tf-field">
+      <label class="tf-label" for="tableInitialScore">初始积分（全班统一，默认 0）</label>
+      <input type="number" class="tf-input" id="tableInitialScore" step="1" value="0">
+    </div>
+    <div class="tf-note" id="tableFormNote"></div>
+    <div class="tf-foot">
+      <button class="m-btn" id="tableFormCancel" type="button">取消</button>
+      <button class="m-btn primary" id="tableFormSubmit" type="button">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 本地模式：归档历史 -->
+<div class="modal-overlay table-form-overlay" id="archivesModal">
+  <div class="table-form-modal">
+    <div class="tf-head">
+      <div class="tf-title" id="archivesTitle">归档历史</div>
+      <button class="tf-close" id="archivesClose" type="button" title="关闭">×</button>
+    </div>
+    <div id="archivesList"></div>
+    <div class="tf-foot">
+      <button class="m-btn" id="archivesDone" type="button">关闭</button>
+    </div>
+  </div>
+</div>
 
 <!-- 批量操作 toast -->
 <div class="batch-toast" id="batchToast">

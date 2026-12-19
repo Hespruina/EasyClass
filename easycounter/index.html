@@ -54,7 +54,8 @@
 <link rel="stylesheet" href="css/tasks.css">
 <style>
 /* 返回首页按钮 */
-.home-link {
+.home-link,
+.back-tasks-link {
 display: inline-flex;
 align-items: center;
 gap: 6px;
@@ -69,11 +70,13 @@ background: var(--primary-dim);
 transition: background 0.2s, color 0.2s, transform 0.12s;
 white-space: nowrap;
 }
-.home-link:hover {
+.home-link:hover,
+.back-tasks-link:hover {
 background: var(--primary);
 color: var(--btn-confirm-color);
 }
-.home-link:active {
+.home-link:active,
+.back-tasks-link:active {
 transform: scale(.97);
 }
 /* 所有页面的返回按钮统一在左上角（原来是 right:16px） */
@@ -120,7 +123,7 @@ z-index: 1001;
 <div class="main-app" id="mainApp">
 <header>
 <div class="header-left">
-<a href="#" class="home-link" id="backToTasksBtn">← 返回任务列表</a>
+<a href="#" class="back-tasks-link" id="backToTasksBtn">← 返回任务列表</a>
 <a href="/" class="home-link home-link-secondary">工具列表</a>
 </div>
 <h1 class="main-header-title">EasyCounter 易计票</h1>
@@ -253,12 +256,13 @@ z-index: 1001;
 <button class="account-login-btn" id="accountLoginBtn">登录 EasyCore</button>
 </div>
 <div class="cloud-list-section hidden" id="cloudListSection">
-<h3 class="cloud-list-title">云名单导入</h3>
+<h3 class="cloud-list-title" id="cloudListTitle">云名单导入</h3>
+<button type="button" class="task-link-btn hidden" id="manageLocalListsBtn" style="margin-top: 0; margin-bottom: 12px;">管理本地名单</button>
 <div class="cloud-list-container" id="cloudListContainer"></div>
 <div class="cloud-list-empty hidden" id="cloudListEmpty">
 <svg viewBox="0 0 24 24" fill="currentColor" width="48" height="48"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
-<p>暂无云名单</p>
-<span>请先在云端创建名单</span>
+<p id="cloudListEmptyTitle">暂无云名单</p>
+<span id="cloudListEmptyDesc">请先在云端创建名单</span>
 </div>
 </div>
 </div>
@@ -537,7 +541,8 @@ z-index: 1001;
 
 <div id="createCloudArea" class="hidden">
 <select class="task-select" id="createTaskCloudList"></select>
-<div class="task-form-hint">云名单来自 EasyCore 账号（游客也能用）。创建时会复制名单快照，之后改动名单不影响已有计票。</div>
+<div class="task-form-hint" id="createCloudListHint">云名单来自 EasyCore 账号（游客也能用）。创建时会复制名单快照，之后改动名单不影响已有计票。</div>
+<button type="button" class="task-link-btn hidden" id="manageLocalListsFromCreateBtn">管理本地名单</button>
 </div>
 </div>
 
@@ -557,6 +562,11 @@ z-index: 1001;
 <div class="task-form-group">
 <label class="task-form-label" for="editTaskName">任务名称</label>
 <input class="task-input" type="text" id="editTaskName" maxlength="60">
+</div>
+<div class="task-form-group hidden" id="editTaskListGroup">
+<label class="task-form-label" for="editTaskLocalList">绑定本地名单</label>
+<select class="task-select" id="editTaskLocalList"></select>
+<div class="task-form-hint">绑定本地名单后，名单增删人会同步到本次计票，票数按姓名保留；选择「不绑定名单」则为手动名单。</div>
 </div>
 <div class="task-modal-footer">
 <button type="button" class="action-btn btn-secondary" id="cancelEditTaskBtn">取消</button>

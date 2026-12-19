@@ -36,6 +36,8 @@ function defaultTaskName() {
 // ==================== 任务列表 ====================
 
 async function bootstrapTasks() {
+    // 桌面端：先等本地/云端模式初选完成，再开始数据请求与 WebSocket 建连
+    if (typeof waitDesktopReady === 'function') await waitDesktopReady();
     // 第一个云端请求必须单独先跑完：/api/tasks 会在无会话时开游客账号
     // 并下发 Cookie。等它回来再发其它请求，避免并发各建一个游客导致数据错号。
     await refreshTaskList();
@@ -273,11 +275,21 @@ function openCreateTaskModal(prefillNames) {
     nameEl.value = '';
     nameEl.placeholder = defaultTaskName();
     createTaskListId = null;
+    const hadPrefill = Array.isArray(prefillNames) && prefillNames.length > 0;
     document.getElementById('createTaskNames').value =
-        Array.isArray(prefillNames) ? prefillNames.join('\n') : '';
+        hadPrefill ? prefillNames.join('\n') : '';
     setTaskModeUI('create', 'percent', 3);
     switchCreateSource('manual');
-    loadCloudListsForCreate();
+    loadCloudListsForCreate().then(function () {
+        // 本地模式：未预填名单且用户未切换来源时，有激活的本地名单就直接选中
+        if (hadPrefill || typeof isDesktopLocalMode !== 'function' || !isDesktopLocalMode()) return;
+        if (createTaskSource !== 'manual') return;
+        if (!document.getElementById('createTaskModal').classList.contains('show')) return;
+        const textarea = document.getElementById('createTaskNames');
+        if (textarea && textarea.value.trim()) return;
+        const select = document.getElementById('createTaskCloudList');
+        if (select && select.value) switchCreateSource('cloud');
+    }).catch(function () { /* 下拉加载失败不影响手动输入 */ });
     document.getElementById('createTaskModal').classList.add('show');
 }
 
@@ -300,9 +312,13 @@ function switchCreateSource(mode) {
     document.getElementById('createCloudArea').classList.toggle('hidden', mode !== 'cloud');
 }
 
-async function loadCloudListsForCreate() {
-    const select = document.getElementById('createTaskCloudList');
+// 填充「选择名单」下拉（新建 / 编辑共用）。本地模式下名单接口会被自动改写，
+// 返回的本地名单与云名单结构一致，且 list_id 可直接作为任务绑定 id。
+async function loadListOptions(select, options) {
+    const opts = options || {};
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
     select.innerHTML = '';
+    select.dataset.loaded = '0';
     const loading = document.createElement('option');
     loading.value = '';
     loading.textContent = '加载中…';
@@ -314,26 +330,103 @@ async function loadCloudListsForCreate() {
         if (lists.length === 0) {
             const opt = document.createElement('option');
             opt.value = '';
-            opt.textContent = '暂无云名单，请先到控制台创建';
+            if (opts.allowUnbound) {
+                opt.textContent = (localMode ? '暂无本地名单' : '暂无云名单') + '（不绑定）';
+            } else {
+                opt.textContent = opts.emptyText ||
+                    (localMode ? '暂无本地名单' : '暂无云名单，请先到控制台创建');
+            }
             select.appendChild(opt);
-            return;
+            select.dataset.loaded = '1';
+            return lists;
         }
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = '请选择一份云名单';
-        select.appendChild(placeholder);
+        if (opts.allowUnbound) {
+            const none = document.createElement('option');
+            none.value = '';
+            none.textContent = opts.unboundLabel || '不绑定名单（仅保存当前名单快照）';
+            select.appendChild(none);
+        } else {
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = opts.placeholder ||
+                (localMode ? '请选择一份本地名单' : '请选择一份云名单');
+            select.appendChild(placeholder);
+        }
         lists.forEach(function (l) {
             const opt = document.createElement('option');
             opt.value = l.list_id;
             opt.textContent = l.name + '（' + (Number(l.item_count) || 0) + ' 人）';
             select.appendChild(opt);
         });
+        select.dataset.loaded = '1';
+        if (opts.currentValue !== undefined && opts.currentValue !== null &&
+            String(opts.currentValue) !== '') {
+            select.value = String(opts.currentValue);
+        }
+        // 本地模式：当前未选名单时默认应用激活的本地名单
+        if (localMode && !select.value && opts.applyActiveLocal &&
+            window.ECDesktop && typeof window.ECDesktop.getActiveLocalList === 'function') {
+            try {
+                const active = await window.ECDesktop.getActiveLocalList();
+                if (active && active.id != null) {
+                    const val = String(active.id);
+                    const exists = Array.prototype.some.call(select.options, function (o) {
+                        return o.value === val;
+                    });
+                    if (exists) select.value = val;
+                }
+            } catch (e) { /* 激活名单读取失败不影响手动选择 */ }
+        }
+        return lists;
     } catch (e) {
         select.innerHTML = '';
         const opt = document.createElement('option');
         opt.value = '';
-        opt.textContent = '云名单加载失败：' + e.message;
+        if (opts.allowUnbound) {
+            opt.textContent = '名单加载失败（保存时不修改绑定）';
+        } else {
+            opt.textContent = (localMode ? '本地名单加载失败：' : '云名单加载失败：') + e.message;
+        }
         select.appendChild(opt);
+        select.dataset.loaded = '0';
+        return [];
+    }
+}
+
+function loadCloudListsForCreate() {
+    const select = document.getElementById('createTaskCloudList');
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+    return loadListOptions(select, {
+        placeholder: localMode ? '请选择一份本地名单' : '请选择一份云名单',
+        emptyText: localMode ? '暂无本地名单，可点击下方「管理本地名单」创建' : '暂无云名单，请先到控制台创建',
+        applyActiveLocal: true
+    });
+}
+
+let editListsLoadToken = 0;
+
+// 编辑任务弹窗的名单绑定下拉：默认选中当前绑定的名单（task.list_id）
+async function loadListsForEdit(currentListId) {
+    const select = document.getElementById('editTaskList');
+    if (!select) return;
+    const orig = currentListId != null ? String(currentListId) : '';
+    select.dataset.originalListId = orig;
+    select.dataset.loaded = '0';
+    const token = ++editListsLoadToken;
+    await loadListOptions(select, {
+        allowUnbound: true,
+        unboundLabel: '不绑定名单（仅保存当前名单快照）',
+        currentValue: orig,
+        applyActiveLocal: false
+    });
+    if (token !== editListsLoadToken) return;
+    if (select.dataset.loaded !== '1') return;
+    if (orig && select.value !== orig) {
+        const opt = document.createElement('option');
+        opt.value = orig;
+        opt.textContent = '当前绑定名单（#' + orig + '）';
+        select.appendChild(opt);
+        select.value = orig;
     }
 }
 
@@ -461,7 +554,20 @@ function backToTaskList() {
 }
 
 function backToTools() {
+    if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+        // 桌面端没有工具列表页：回到应用内任务列表
+        backToTaskList();
+        return;
+    }
     window.location.href = '/';
+}
+
+function openTasksConsole() {
+    if (window.ECDesktop && typeof window.ECDesktop.openConsole === 'function') {
+        window.ECDesktop.openConsole('tasks');
+        return true;
+    }
+    return false;
 }
 
 // ==================== 编辑信息 / 导出 / 删除 ====================
@@ -470,6 +576,14 @@ function openEditTaskModal(task) {
     document.getElementById('editTaskId').value = task.id;
     document.getElementById('editTaskName').value = task.name || '';
     setTaskModeUI('edit', task.mode || 'percent', task.steps || 3);
+    // 非桌面环境保持原行为：不显示/加载名单绑定选择
+    if (typeof isDesktopApp === 'function' && isDesktopApp()) {
+        document.getElementById('editTaskListGroup').classList.remove('hidden');
+        loadListsForEdit(task.list_id != null ? String(task.list_id) : '');
+    } else {
+        const editSelect = document.getElementById('editTaskList');
+        if (editSelect) editSelect.dataset.loaded = '0';
+    }
     document.getElementById('editTaskModal').classList.add('show');
 }
 
@@ -490,11 +604,23 @@ async function confirmEditTask() {
     setButtonBusy(btn, true, '保存中…');
     try {
         const modeInfo = getTaskMode('edit');
-        await CloudSync.updateTask(id, {
+        const payload = {
             name: name,
             mode: modeInfo.mode,
             steps: modeInfo.steps
-        });
+        };
+        // 仅当名单下拉加载成功且用户真的改了选择时才提交 list_id，
+        // 避免加载失败时误把已绑定名单解绑。
+        const editList = document.getElementById('editTaskList');
+        if (editList && editList.dataset.loaded === '1') {
+            const orig = editList.dataset.originalListId || '';
+            if (editList.value !== orig) {
+                payload.list_id = editList.value
+                    ? (parseInt(editList.value, 10) || editList.value)
+                    : null;
+            }
+        }
+        await CloudSync.updateTask(id, payload);
         closeEditTaskModal();
         await refreshTaskList();
     } catch (e) {
@@ -546,6 +672,71 @@ function onCloudTaskDeleted() {
     backToTaskList();
 }
 
+// ==================== 桌面端（EasyClassDesktop）适配 ====================
+
+// 桌面壳会把所有 .home-link 隐藏（含「返回任务列表」），这里恢复应用内返回按钮，
+// 并确保「返回工具列表」类外链在桌面端保持隐藏。
+function ensureDesktopBackButton() {
+    if (typeof isDesktopApp !== 'function' || !isDesktopApp()) return;
+    document.querySelectorAll('a[href="/"]').forEach(function (el) {
+        el.style.display = 'none';
+    });
+    const backBtn = document.getElementById('backToTasksBtn');
+    if (backBtn) {
+        backBtn.style.display = '';
+        backBtn.classList.remove('home-link-secondary');
+    }
+    const toolsLink = document.querySelector('.home-link.home-link-secondary');
+    if (toolsLink) toolsLink.style.display = 'none';
+}
+
+// 本地名单弹窗选中/应用名单后：刷新下拉、默认应用选中的本地名单，并刷新名单列表
+async function handleDesktopLocalListSelected(list) {
+    const createModal = document.getElementById('createTaskModal');
+    if (createModal && createModal.classList.contains('show')) {
+        await loadCloudListsForCreate();
+        const select = document.getElementById('createTaskCloudList');
+        if (select && list && list.id != null) {
+            const val = String(list.id);
+            const exists = Array.prototype.some.call(select.options, function (o) {
+                return o.value === val;
+            });
+            if (exists) {
+                select.value = val;
+                switchCreateSource('cloud');
+            }
+        }
+    }
+    const editModal = document.getElementById('editTaskModal');
+    if (editModal && editModal.classList.contains('show')) {
+        const editSelect = document.getElementById('editTaskList');
+        if (editSelect) {
+            await loadListsForEdit(editSelect.dataset.originalListId || '');
+        }
+    }
+    const localMode = typeof isDesktopLocalMode === 'function' && isDesktopLocalMode();
+    const loggedIn = typeof isLoggedIn !== 'undefined' && isLoggedIn;
+    if ((localMode || loggedIn) && typeof fetchAndRenderCloudLists === 'function') {
+        fetchAndRenderCloudLists();
+    }
+}
+
+function initDesktopTaskUI() {
+    if (typeof isDesktopApp !== 'function' || !isDesktopApp()) return;
+    ensureDesktopBackButton();
+    window.addEventListener('load', function () {
+        ensureDesktopBackButton();
+        setTimeout(ensureDesktopBackButton, 120);
+    });
+    window.addEventListener('ec-local-list-selected', function (e) {
+        handleDesktopLocalListSelected(e && e.detail);
+    });
+    const consoleBtn = document.getElementById('desktopOpenConsoleBtn');
+    if (consoleBtn) {
+        consoleBtn.addEventListener('click', function () { openTasksConsole(); });
+    }
+}
+
 // ==================== 事件绑定 ====================
 
 function initTaskUI() {
@@ -573,6 +764,7 @@ function initTaskUI() {
         if (e.target === this) closeEditTaskModal();
     });
     $('taskListRetryBtn').addEventListener('click', refreshTaskList);
+    initDesktopTaskUI();
 }
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initTaskUI);

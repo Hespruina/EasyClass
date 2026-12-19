@@ -190,6 +190,8 @@
     // 页面加载：先拉云端任务列表，再处理从易点名 / 云名单带回来的名单 token
     window.addEventListener('load', function () {
         (async function () {
+            // 桌面端：等本地/云端模式初选完成后再初始化数据与连接
+            if (typeof waitDesktopReady === 'function') await waitDesktopReady();
             ensureStarButtons();
             await bootstrapTasks();
             // 控制台「教学任务」点「打开」会带 ?task_id=，直接进入那个任务

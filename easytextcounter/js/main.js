@@ -50,6 +50,9 @@
     var overlay = TcOverlay.create(resultImage, boxCanvas);
     var viewerOverlay = TcOverlay.create(viewerImage, viewerCanvas);
 
+    var Desktop = window.TcDesktop || null;
+    var isDesktop = !!(Desktop && Desktop.isDesktop);
+
     var originalTitle = document.title;
     var requestSeq = 0;
     var prepareSeq = 0;
@@ -61,6 +64,9 @@
         previewUrl: '',
         sensitivity: 'standard',
         recordId: null,
+        lastCloudRecordId: null,
+        lastLocalRecordId: null,
+        source: 'cloud',
         boxes: [],
         width: 0,
         height: 0,
@@ -149,6 +155,12 @@
             var loginLink = document.createElement('a');
             loginLink.href = data.login_url;
             loginLink.textContent = '登录 / 注册';
+            if (isDesktop) {
+                loginLink.addEventListener('click', function (event) {
+                    event.preventDefault();
+                    Desktop.openAccount();
+                });
+            }
             stageErrorText.replaceChildren(
                 document.createTextNode('游客识别次数已用完，'),
                 loginLink,
@@ -179,11 +191,18 @@
         sensitivityHint.textContent = meta.label + ' · ' + meta.threshold.toFixed(2);
     }
 
-    function renderSaveHint(saved, recordId) {
+    function renderSaveHint(saved, recordId, source) {
+        var isLocalSource = isDesktop && source === 'local';
         saveHint.replaceChildren();
         if (saved) {
             saveHint.className = 'save-hint is-saved';
-            saveHint.textContent = '已保存到云端' + (recordId ? ' · 记录 #' + recordId : '');
+            saveHint.textContent = (isLocalSource ? '已保存到本地历史' : '已保存到云端') +
+                (recordId ? ' · 记录 #' + recordId : '');
+            return;
+        }
+        if (isLocalSource) {
+            saveHint.className = 'save-hint';
+            saveHint.textContent = '本次结果未保存到本地历史';
             return;
         }
         saveHint.className = 'save-hint';
@@ -191,18 +210,31 @@
         var link = document.createElement('a');
         link.href = '/easycore/login';
         link.textContent = '登录';
+        if (isDesktop) {
+            link.addEventListener('click', function (event) {
+                event.preventDefault();
+                Desktop.openAccount();
+            });
+        }
         saveHint.appendChild(link);
         saveHint.appendChild(document.createTextNode(' 后可自动保存历史'));
     }
 
-    function applyResult(data) {
+    function applyResult(data, source) {
+        source = source === 'local' ? 'local' : 'cloud';
+        state.source = source;
         state.count = data.count;
         state.boxes = data.boxes || [];
         state.width = data.width;
         state.height = data.height;
         state.recordId = data.record_id;
-        state.saved = !!data.saved;
+        state.saved = !!data.saved || data.record_id != null;
         state.hasResult = true;
+        if (source === 'local') {
+            state.lastLocalRecordId = data.record_id != null ? data.record_id : null;
+        } else {
+            state.lastCloudRecordId = data.record_id != null ? data.record_id : null;
+        }
 
         syncSensitivity(data.sensitivity || state.sensitivity);
         sensitivityHint.textContent = (SENS_META[state.sensitivity] || SENS_META.standard).label +
@@ -210,15 +242,20 @@
 
         countNumber.textContent = String(data.count);
         var seconds = Math.max(0, Number(data.elapsed_ms) || 0) / 1000;
-        countMeta.textContent = data.width + ' × ' + data.height +
+        var metaText = data.width + ' × ' + data.height +
             ' · 识别耗时 ' + seconds.toFixed(1) + ' 秒 · ' +
             (SENS_META[state.sensitivity] || SENS_META.standard).label + ' ' +
             Number(data.threshold).toFixed(2);
-        resultStatus.textContent = '识别完成 · 共 ' + data.count + ' 个红框';
+        if (isDesktop && source === 'local') {
+            metaText += ' · 本地模型识别';
+        }
+        countMeta.textContent = metaText;
+        resultStatus.textContent = '识别完成 · 共 ' + data.count + ' 个红框' +
+            (isDesktop && source === 'local' ? ' · 本地模型' : '');
         document.title = data.count + ' 字 · 易字数 EasyTextCounter';
 
         overlay.setData(state.boxes, state.width, state.height);
-        renderSaveHint(state.saved, state.recordId);
+        renderSaveHint(state.saved, state.recordId, source);
         fullscreenBtn.disabled = false;
         showLoading(false);
         stageError.hidden = true;
@@ -345,6 +382,9 @@
         state.blob = blob;
         state.previewUrl = URL.createObjectURL(blob);
         state.recordId = null;
+        state.lastCloudRecordId = null;
+        state.lastLocalRecordId = null;
+        state.source = 'cloud';
         state.boxes = [];
         state.width = 0;
         state.height = 0;
@@ -373,6 +413,65 @@
 
     // ==================== 识别 ====================
 
+    /*
+     * 按推理来源策略发起识别：
+     *  - 非桌面端：始终云端，保持原逻辑；
+     *  - 桌面端 local_only：只走本地 /local-api；
+     *  - 桌面端 cloud_first：先云端，网络异常/超时/502/503/504 时自动改用本地；
+     *    429 等云端业务错误原样抛出，不自动回退。
+     * 云端与本地记录 id 各自独立，避免把一方的 record_id 传给另一方。
+     */
+    async function requestCount(sensitivity, recordIdArg, onFallback) {
+        if (!isDesktop) {
+            return {
+                source: 'cloud',
+                data: await TcApi.count(state.blob, {
+                    sensitivity: sensitivity,
+                    recordId: recordIdArg === undefined ? state.recordId : recordIdArg
+                })
+            };
+        }
+        if (Desktop.whenReady) {
+            try { await Desktop.whenReady(); } catch (e) { /* ignore */ }
+        }
+        if (Desktop.getMode() === 'local_only') {
+            return {
+                source: 'local',
+                data: await TcApi.count(state.blob, {
+                    sensitivity: sensitivity,
+                    source: 'local',
+                    recordId: state.lastLocalRecordId || null
+                })
+            };
+        }
+        try {
+            return {
+                source: 'cloud',
+                data: await TcApi.count(state.blob, {
+                    sensitivity: sensitivity,
+                    source: 'cloud',
+                    recordId: state.lastCloudRecordId || null,
+                    timeoutMs: 210000
+                })
+            };
+        } catch (err) {
+            if (!TcApi.isCloudUnavailable(err)) {
+                throw err;
+            }
+            if (typeof onFallback === 'function') {
+                try { onFallback(); } catch (e) { /* ignore */ }
+            }
+            return {
+                source: 'local',
+                data: await TcApi.count(state.blob, {
+                    sensitivity: sensitivity,
+                    source: 'local',
+                    recordId: state.lastLocalRecordId || null
+                })
+            };
+        }
+    }
+
     async function runCount(sensitivity, recordId) {
         if (!state.blob || state.busy) {
             return;
@@ -391,14 +490,17 @@
         syncSensitivity(sensitivity);
 
         try {
-            var data = await TcApi.count(state.blob, {
-                sensitivity: sensitivity,
-                recordId: recordId || null
+            var result = await requestCount(sensitivity, recordId, function () {
+                if (seq !== requestSeq) {
+                    return;
+                }
+                countMeta.textContent = '云端暂不可用，正在切换本地模型识别…';
+                resultStatus.textContent = '正在使用本地模型识别…';
             });
             if (seq !== requestSeq) {
                 return;
             }
-            applyResult(data);
+            applyResult(result.data, result.source);
         } catch (err) {
             if (seq !== requestSeq) {
                 return;
@@ -417,6 +519,9 @@
         prepareSeq += 1;
         state.blob = null;
         state.recordId = null;
+        state.lastCloudRecordId = null;
+        state.lastLocalRecordId = null;
+        state.source = 'cloud';
         state.boxes = [];
         state.width = 0;
         state.height = 0;
@@ -531,10 +636,10 @@
 
     backBtn.addEventListener('click', resetAll);
     retryBtn.addEventListener('click', function () {
-        runCount(state.sensitivity, state.recordId);
+        runCount(state.sensitivity);
     });
     stageRetryBtn.addEventListener('click', function () {
-        runCount(state.sensitivity, state.recordId);
+        runCount(state.sensitivity);
     });
 
     sensButtons.forEach(function (button) {
@@ -544,7 +649,7 @@
                 return;
             }
             syncSensitivity(value);
-            runCount(value, state.recordId);
+            runCount(value);
         });
     });
 
@@ -568,6 +673,14 @@
     });
 
     document.addEventListener('tc:new-capture', resetAll);
+
+    if (isDesktop && Desktop.onAccountChange) {
+        Desktop.onAccountChange(function () {
+            if (state.hasResult && !state.saved) {
+                renderSaveHint(false, null, state.source);
+            }
+        });
+    }
 
     window.addEventListener('beforeunload', function () {
         if (state.previewUrl) {

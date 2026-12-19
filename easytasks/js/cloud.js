@@ -14,6 +14,25 @@
  * 本机 sessionStorage 只放设备标识、序号与待发队列（按标签页隔离，
  * 刷新页面仍保留）；localStorage 只剩 UI 偏好（搜索模式 / 主题）。
  */
+
+// ==================== 桌面端（EasyClassDesktop）环境辅助 ====================
+
+function isDesktopApp() {
+    return !!(window.ECDesktop && window.ECDesktop.isDesktop);
+}
+
+function isDesktopLocalMode() {
+    return !!(isDesktopApp() && typeof window.ECDesktop.isLocal === 'function' && window.ECDesktop.isLocal());
+}
+
+function waitDesktopReady() {
+    if (!isDesktopApp() || !window.ECDesktop.ready ||
+        typeof window.ECDesktop.ready.then !== 'function') {
+        return Promise.resolve(null);
+    }
+    return Promise.resolve(window.ECDesktop.ready).catch(function () { return null; });
+}
+
 const CloudSync = (function () {
     'use strict';
 
@@ -46,6 +65,9 @@ const CloudSync = (function () {
     }
 
     async function api(path, options) {
+        // 桌面端：确保本地/云端模式已解析再发请求（fetch 包装层也会等待，
+        // 这里显式等待以覆盖非桌面环境与未来调用路径）
+        await waitDesktopReady();
         const opts = options || {};
         const init = {
             method: opts.method || 'GET',

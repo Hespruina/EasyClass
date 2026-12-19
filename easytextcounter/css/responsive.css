@@ -70,6 +70,10 @@
     gap: 8px;
   }
 
+  .inference-mode {
+    width: 100%;
+  }
+
   .home-link {
     font-size: 12px;
   }

@@ -134,10 +134,31 @@ function openCreateTaskModal(prefillNames) {
     nameEl.value = '';
     nameEl.placeholder = defaultTaskName();
     createTaskListId = null;
+    const hasPrefill = Array.isArray(prefillNames) && prefillNames.length > 0;
     document.getElementById('createTaskNames').value =
-        Array.isArray(prefillNames) ? prefillNames.join('\n') : '';
+        hasPrefill ? prefillNames.join('\n') : '';
     switchCreateSource('manual');
     loadCloudListsForCreate();
+    // 桌面本地模式：没有预填名单且有激活的本地名单时，默认切到名单来源并选中它
+    if (!hasPrefill && typeof isDesktopLocal === 'function' && isDesktopLocal() &&
+        window.ECDesktop && typeof window.ECDesktop.getActiveLocalList === 'function') {
+        Promise.resolve(window.ECDesktop.getActiveLocalList()).then(function (active) {
+            if (!active || active.id == null) return;
+            const modal = document.getElementById('createTaskModal');
+            if (!modal || !modal.classList.contains('show')) return;
+            // 用户已主动切到手动输入或已有内容时不覆盖
+            if (createTaskSource !== 'manual') return;
+            const textarea = document.getElementById('createTaskNames');
+            if (textarea && textarea.value.trim()) return;
+            switchCreateSource('cloud');
+            const select = document.getElementById('createTaskCloudList');
+            if (select && Array.prototype.some.call(select.options, function (o) {
+                return o.value === String(active.id);
+            })) {
+                select.value = String(active.id);
+            }
+        }).catch(function () {});
+    }
     document.getElementById('createTaskModal').classList.add('show');
 }
 
@@ -160,8 +181,9 @@ function switchCreateSource(mode) {
     document.getElementById('createCloudArea').classList.toggle('hidden', mode !== 'cloud');
 }
 
-async function loadCloudListsForCreate() {
+async function loadCloudListsForCreate(preferListId) {
     const select = document.getElementById('createTaskCloudList');
+    const local = typeof isDesktopLocal === 'function' && isDesktopLocal();
     select.innerHTML = '';
     const loading = document.createElement('option');
     loading.value = '';
@@ -174,13 +196,13 @@ async function loadCloudListsForCreate() {
         if (lists.length === 0) {
             const opt = document.createElement('option');
             opt.value = '';
-            opt.textContent = '暂无云名单，请先到控制台创建';
+            opt.textContent = local ? '暂无本地名单，请点击下方「管理本地名单」创建' : '暂无云名单，请先到控制台创建';
             select.appendChild(opt);
             return;
         }
         const placeholder = document.createElement('option');
         placeholder.value = '';
-        placeholder.textContent = '请选择一份云名单';
+        placeholder.textContent = local ? '请选择一份本地名单' : '请选择一份云名单';
         select.appendChild(placeholder);
         lists.forEach(function (l) {
             const opt = document.createElement('option');
@@ -188,11 +210,27 @@ async function loadCloudListsForCreate() {
             opt.textContent = l.name + '（' + (Number(l.item_count) || 0) + ' 人）';
             select.appendChild(opt);
         });
+        if (local) {
+            // 本地模式默认选中：优先调用方指定的名单，其次当前激活的本地名单
+            let targetId = preferListId != null ? preferListId : null;
+            if (targetId == null && window.ECDesktop && typeof window.ECDesktop.getActiveLocalList === 'function') {
+                try {
+                    const active = await window.ECDesktop.getActiveLocalList();
+                    if (active && active.id != null) targetId = active.id;
+                } catch (e) { /* 忽略，保持未选择 */ }
+            }
+            if (targetId != null) {
+                const wanted = String(targetId);
+                if (lists.some(function (l) { return String(l.list_id) === wanted; })) {
+                    select.value = wanted;
+                }
+            }
+        }
     } catch (e) {
         select.innerHTML = '';
         const opt = document.createElement('option');
         opt.value = '';
-        opt.textContent = '云名单加载失败：' + e.message;
+        opt.textContent = (local ? '本地名单加载失败：' : '云名单加载失败：') + e.message;
         select.appendChild(opt);
     }
 }
@@ -317,14 +355,59 @@ function backToTaskList() {
 }
 
 function backToTools() {
+    // 桌面端没有独立的工具列表站点，回到应用内任务列表
+    if (window.ECDesktop) {
+        backToTaskList();
+        return;
+    }
     window.location.href = '/';
 }
 
 // ==================== 编辑信息 / 导出 / 删除 ====================
 
+let editTaskOriginalListId = '';
+let editTaskListLoaded = false;
+
+async function loadLocalListsForEdit(selectedId) {
+    const select = document.getElementById('editTaskLocalList');
+    if (!select) return;
+    editTaskListLoaded = false;
+    select.disabled = true;
+    select.innerHTML = '<option value="">加载中…</option>';
+    try {
+        const data = await CloudSync.api('api/cloud-lists/list');
+        const lists = Array.isArray(data.lists) ? data.lists : [];
+        select.innerHTML = '';
+        const none = document.createElement('option');
+        none.value = '';
+        none.textContent = '不绑定名单（手动名单）';
+        select.appendChild(none);
+        lists.forEach(function (l) {
+            const opt = document.createElement('option');
+            opt.value = l.list_id;
+            opt.textContent = l.name + '（' + (Number(l.item_count) || 0) + ' 人）';
+            select.appendChild(opt);
+        });
+        const wanted = selectedId == null ? '' : String(selectedId);
+        const exists = Array.prototype.some.call(select.options, function (o) { return o.value === wanted; });
+        select.value = exists ? wanted : '';
+        editTaskListLoaded = true;
+    } catch (e) {
+        select.innerHTML = '<option value="">本地名单加载失败</option>';
+    } finally {
+        select.disabled = false;
+    }
+}
+
 function openEditTaskModal(task) {
     document.getElementById('editTaskId').value = task.id;
     document.getElementById('editTaskName').value = task.name || '';
+    editTaskOriginalListId = (task.list_id === undefined || task.list_id === null) ? '' : String(task.list_id);
+    editTaskListLoaded = false;
+    const group = document.getElementById('editTaskListGroup');
+    const local = typeof isDesktopLocal === 'function' && isDesktopLocal();
+    if (group) group.classList.toggle('hidden', !local);
+    if (local) loadLocalListsForEdit(editTaskOriginalListId);
     document.getElementById('editTaskModal').classList.add('show');
 }
 
@@ -344,7 +427,24 @@ async function confirmEditTask() {
     const btn = document.getElementById('confirmEditTaskBtn');
     setButtonBusy(btn, true, '保存中…');
     try {
-        await CloudSync.renameTask(id, name);
+        let rebind = false;
+        let selectedListId = '';
+        if (typeof isDesktopLocal === 'function' && isDesktopLocal() && editTaskListLoaded) {
+            const select = document.getElementById('editTaskLocalList');
+            if (select) {
+                selectedListId = select.value || '';
+                rebind = selectedListId !== (editTaskOriginalListId || '');
+            }
+        }
+        if (rebind) {
+            await CloudSync.updateTask(id, {
+                name: name,
+                list_id: selectedListId ? parseInt(selectedListId, 10) : null
+            });
+        } else {
+            await CloudSync.renameTask(id, name);
+        }
+        editTaskListLoaded = false;
         closeEditTaskModal();
         await refreshTaskList();
     } catch (e) {

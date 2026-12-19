@@ -5,21 +5,23 @@
 
 import {
   CONSOLE_URL, allowEmptySeats, arrangeBtn, backBtn, bottomBar, canvas, chart, chartList,
-  chartSelect, cloudLoaded, dragSwap, editMode, gridAlign, groups, leavingForConsole, listItems,
-  manualGrouping, nameBySeatId, opHintMouse, opHintTouch, reloadBtn, ribbon, savedLayoutSignature,
-  seatCountHint, seats, seatsFit, setChart, setCloudLoaded, setEditMode, setLeavingForConsole,
-  setManualSeating, setNameBySeatId, setSavedLayoutSignature, tabLayout, tabSeat
+  chartSelect, cloudLoaded, dragSwap, editMode, gridAlign, groups, isDesktop, isDesktopCloud,
+  isDesktopLocal, leavingForConsole, listItems, manualGrouping, nameBySeatId, opHintMouse,
+  opHintTouch, reloadBtn, ribbon, savedLayoutSignature, seatCountHint, seats, seatsFit, setChart,
+  setChartList, setCloudLoaded, setEditMode, setLeavingForConsole, setManualSeating,
+  setNameBySeatId, setSavedLayoutSignature, tabLayout, tabSeat
 } from './state.js';
 import { paintSeat, updateEmpty, updateSeatCountHint } from './seat.js';
 import { closeGroupPanel, endManualGrouping, renderGroupPanel } from './group.js';
 import { closeMenu } from './menu.js';
-import { applyLayout, collectArrangement, collectLayout, refreshAllowEmptyBtn } from './layout.js';
+import { applyLayout, clearLayout, collectArrangement, collectLayout, refreshAllowEmptyBtn } from './layout.js';
 import { apiPost, loadChart } from './api.js';
-import { flushViewSave } from './sync.js';
+import { disconnect as syncDisconnect, flushViewSave } from './sync.js';
 import { hideSearchBar } from './search.js';
 import { hideLoading, hideNotice, showLoading, toast } from './ui.js';
 import { cancelSwap, clearSwapHint, closeNamePicker, setPickedSeat } from './swap.js';
 import { endSeatDrag } from './drag.js';
+import { showCloudPlaceholder, showLocalManager } from './desktop.js';
 
   // 格局指纹：只比座位、分组、吸附，不含缩放平移（否则拖一下画布就算被改过）
   export function layoutSignature() {
@@ -134,12 +136,13 @@ import { endSeatDrag } from './drag.js';
   export async function saveBeforeLeave() {
     if (!chart || !cloudLoaded) return true;   // 提示页 / 没加载成功：没有可保存的内容
     flushViewSave();   // 在途的视角改动先落盘（view-only，不与下面的保存冲突）
+    const backTarget = isDesktopLocal() ? '本地座位表列表' : '控制台';
 
     if (editMode) {
       if (!seats.length) return true;          // 空画布没有格局可存
       if (!seatsFit(seats.length, listItems.length)) {
         return window.confirm('当前格局不满足保存条件（座位 ' + seats.length
-          + ' / 名单 ' + listItems.length + '），无法保存。\n\n仍要返回控制台吗？'
+          + ' / 名单 ' + listItems.length + '），无法保存。\n\n仍要返回' + backTarget + '吗？'
           + '未保存的格局改动会丢失。');
       }
       showLoading('正在保存格局…');
@@ -154,7 +157,7 @@ import { endSeatDrag } from './drag.js';
       } catch (err) {
         hideLoading();
         return window.confirm('格局保存失败：' + ((err && err.message) || '网络异常')
-          + '\n\n仍要返回控制台吗？未保存的格局改动会丢失。');
+          + '\n\n仍要返回' + backTarget + '吗？未保存的格局改动会丢失。');
       }
     }
 
@@ -166,7 +169,7 @@ import { endSeatDrag } from './drag.js';
     } catch (err) {
       hideLoading();
       return window.confirm('排座结果保存失败：' + ((err && err.message) || '网络异常')
-        + '\n\n仍要返回控制台吗？');
+        + '\n\n仍要返回' + backTarget + '吗？');
     }
   }
 
@@ -174,18 +177,44 @@ import { endSeatDrag } from './drag.js';
     if (leavingForConsole) return;
     setLeavingForConsole(true);
     backBtn.disabled = true;
+    const backTarget = isDesktopLocal() ? '本地座位表列表' : '控制台';
     let ok = true;
     try {
       ok = await saveBeforeLeave();
     } catch (err) {
       ok = window.confirm('离开前保存失败：' + ((err && err.message) || '未知错误')
-        + '\n\n仍要返回控制台吗？');
+        + '\n\n仍要返回' + backTarget + '吗？');
     } finally {
       hideLoading();
       setLeavingForConsole(false);
       backBtn.disabled = false;
     }
-    if (ok) window.location.href = CONSOLE_URL;
+    if (!ok) return;
+
+    if (isDesktop()) {
+      // 桌面端不跳出应用窗口：本地模式回到内嵌管理视图，云端模式打开控制台并展示占位
+      syncDisconnect();
+      setChart(null);
+      setChartList([]);
+      setCloudLoaded(false);
+      clearLayout();
+      setEditMode(false);
+      hideNotice();
+      hideSearchBar();
+      closeGroupPanel();
+      const url = new URL(window.location.href);
+      url.searchParams.delete('cloud_seats_id');
+      url.searchParams.delete('mode');
+      history.replaceState(null, '', url.toString());
+      applyModeUI();
+      if (isDesktopLocal()) {
+        await showLocalManager();
+      } else {
+        showCloudPlaceholder(true);
+      }
+      return;
+    }
+    window.location.href = CONSOLE_URL;
   }
 
   // 当前模式的界面状态：选项卡、画布语义、状态栏提示
@@ -206,6 +235,17 @@ import { endSeatDrag } from './drag.js';
     const hasChart = !!chart;
     reloadBtn.style.display = hasChart ? '' : 'none';
     backBtn.style.display = '';
+    const backLabel = backBtn.querySelector('span');
+    if (isDesktopLocal()) {
+      if (backLabel) backLabel.textContent = '返回列表';
+      backBtn.title = '返回本地座位表列表';
+    } else if (isDesktopCloud()) {
+      if (backLabel) backLabel.textContent = '返回控制台';
+      backBtn.title = '打开管理控制台的座位表列表';
+    } else {
+      if (backLabel) backLabel.textContent = '返回控制台';
+      backBtn.title = '返回 EasyCore 控制台';
+    }
     chartSelect.style.display = chartList.length ? '' : 'none';
     arrangeBtn.style.display = (!isLayout && hasChart) ? '' : 'none';
     seatCountHint.style.display = '';

@@ -318,7 +318,7 @@
 @media (max-width: 720px) {
     .task-header-title, .main-header-title { font-size: 13px !important; letter-spacing: .5px; }
     .task-start-btn { padding: 8px 12px; font-size: 12.5px; }
-    .home-link { padding: 6px 10px !important; font-size: 12px !important; }
+    .home-link, .back-tasks-link { padding: 6px 10px !important; font-size: 12px !important; }
     .home-link-secondary { display: none; }
     .task-card { flex-direction: column; align-items: stretch; gap: 12px; }
     .task-card-actions { justify-content: flex-end; }

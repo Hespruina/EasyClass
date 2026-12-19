@@ -15,6 +15,10 @@ window.TcHistory = (function () {
     var foot = document.getElementById('historyFoot');
     var closeBtn = document.getElementById('historyClose');
     var openBtn = document.getElementById('historyBtn');
+    var subtitle = document.getElementById('historySubtitle');
+
+    var Desktop = window.TcDesktop || null;
+    var isDesktop = !!(Desktop && Desktop.isDesktop);
 
     var confirmModal = document.getElementById('confirmModal');
     var confirmTitle = document.getElementById('confirmTitle');
@@ -24,6 +28,7 @@ window.TcHistory = (function () {
 
     var isOpen = false;
     var closeTimer = 0;
+    var loadSeq = 0;
     var lastFocus = null;
     var pendingDelete = null;
     var confirmFocus = null;
@@ -96,10 +101,23 @@ window.TcHistory = (function () {
     function loginState() {
         body.replaceChildren();
         foot.textContent = '登录后识别会自动保存，最多保留 50 条。';
-        var link = document.createElement('a');
-        link.className = 'btn btn-primary';
-        link.href = '/easycore/login';
-        link.textContent = '去登录';
+        var link;
+        if (isDesktop) {
+            link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'btn btn-primary';
+            link.textContent = '去登录';
+            link.addEventListener('click', function () {
+                if (Desktop && Desktop.openAccount) {
+                    Desktop.openAccount();
+                }
+            });
+        } else {
+            link = document.createElement('a');
+            link.className = 'btn btn-primary';
+            link.href = '/easycore/login';
+            link.textContent = '去登录';
+        }
         body.appendChild(stateBlock(
             '<rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path>',
             '登录后自动保存历史',
@@ -136,7 +154,8 @@ window.TcHistory = (function () {
         return div;
     }
 
-    function recordItem(record) {
+    function recordItem(record, source) {
+        source = source === 'local' ? 'local' : 'cloud';
         var li = document.createElement('li');
         li.className = 'history-item';
 
@@ -145,7 +164,7 @@ window.TcHistory = (function () {
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.src = TcApi.thumbnailUrl(record.id);
+        img.src = TcApi.thumbnailUrl(record.id, source);
         img.addEventListener('error', function () {
             if (img.parentNode) {
                 img.parentNode.replaceChild(thumbFallback(), img);
@@ -180,7 +199,7 @@ window.TcHistory = (function () {
         del.innerHTML = svg('<path d="M4 7h16"></path><path d="M9 7V5h6v2"></path><path d="m6 7 1 13h10l1-13"></path>');
         del.addEventListener('click', function (event) {
             event.stopPropagation();
-            askDelete(record, li, del);
+            askDelete(record, li, del, source);
         });
         li.appendChild(del);
 
@@ -197,18 +216,169 @@ window.TcHistory = (function () {
         var list = document.createElement('ul');
         list.className = 'history-list';
         records.forEach(function (record) {
-            list.appendChild(recordItem(record));
+            list.appendChild(recordItem(record, 'cloud'));
         });
         body.appendChild(list);
     }
 
+    // ==================== 桌面端：云端 / 本地分组历史 ====================
+
+    function skeletonInto(container, rows) {
+        container.replaceChildren();
+        var wrap = document.createElement('div');
+        wrap.className = 'history-skeleton';
+        for (var i = 0; i < rows; i += 1) {
+            var row = document.createElement('div');
+            row.className = 'skeleton-row';
+            wrap.appendChild(row);
+        }
+        container.appendChild(wrap);
+    }
+
+    function groupShell(source, title) {
+        var group = document.createElement('section');
+        group.className = 'history-group';
+        group.setAttribute('data-source', source);
+
+        var head = document.createElement('div');
+        head.className = 'history-group-head';
+        var titleEl = document.createElement('span');
+        titleEl.className = 'history-group-title';
+        titleEl.textContent = title;
+        var badge = document.createElement('span');
+        badge.className = 'badge' + (source === 'local' ? ' badge-accent' : '');
+        badge.textContent = source === 'local' ? '本机' : '云端';
+        head.appendChild(titleEl);
+        head.appendChild(badge);
+
+        var groupBody = document.createElement('div');
+        groupBody.className = 'history-group-body';
+
+        group.appendChild(head);
+        group.appendChild(groupBody);
+        return { el: group, body: groupBody };
+    }
+
+    function groupEmpty(container, source) {
+        container.replaceChildren();
+        var div = document.createElement('div');
+        div.className = 'history-group-empty';
+        div.textContent = source === 'local' ? '还没有本地识别记录' : '还没有云端识别记录';
+        container.appendChild(div);
+    }
+
+    function groupErrorState(container, message) {
+        container.replaceChildren();
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn btn-secondary';
+        retry.textContent = '重试';
+        retry.addEventListener('click', loadDesktop);
+        container.appendChild(stateBlock(
+            '<path d="M12 8v5"></path><path d="M12 17h.01"></path><circle cx="12" cy="12" r="9"></circle>',
+            '历史加载失败', message || '请稍后重试', retry
+        ));
+    }
+
+    function groupLoginState(container) {
+        container.replaceChildren();
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-primary';
+        button.textContent = '去登录';
+        button.addEventListener('click', function () {
+            if (Desktop && Desktop.openAccount) {
+                Desktop.openAccount();
+            }
+        });
+        container.appendChild(stateBlock(
+            '<rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path>',
+            '登录后自动保存云端历史',
+            '云端识别记录与账号绑定，换设备登录后同样可见；本地历史无需登录。',
+            button
+        ));
+    }
+
+    function renderListInto(container, records, source) {
+        container.replaceChildren();
+        if (!records || !records.length) {
+            groupEmpty(container, source);
+            return;
+        }
+        var list = document.createElement('ul');
+        list.className = 'history-list';
+        records.forEach(function (record) {
+            list.appendChild(recordItem(record, source));
+        });
+        container.appendChild(list);
+    }
+
+    async function loadCloudGroup(container, seq) {
+        skeletonInto(container, 2);
+        try {
+            var data = await TcApi.listRecords('cloud');
+            if (seq !== loadSeq) {
+                return;
+            }
+            renderListInto(container, data.records || [], 'cloud');
+        } catch (err) {
+            if (seq !== loadSeq) {
+                return;
+            }
+            if (err && err.status === 401) {
+                groupLoginState(container);
+            } else {
+                groupErrorState(container, err && err.message);
+            }
+        }
+    }
+
+    async function loadLocalGroup(container, seq) {
+        skeletonInto(container, 2);
+        try {
+            var data = await TcApi.listRecords('local');
+            if (seq !== loadSeq) {
+                return;
+            }
+            renderListInto(container, data.records || [], 'local');
+        } catch (err) {
+            if (seq !== loadSeq) {
+                return;
+            }
+            groupErrorState(container, err && err.message);
+        }
+    }
+
+    function loadDesktop() {
+        var seq = ++loadSeq;
+        body.replaceChildren();
+        foot.textContent = '云端历史与账号绑定；本地历史仅保存在本机。';
+        var cloudGroup = groupShell('cloud', '云端历史');
+        var localGroup = groupShell('local', '本地历史');
+        body.appendChild(cloudGroup.el);
+        body.appendChild(localGroup.el);
+        loadCloudGroup(cloudGroup.body, seq);
+        loadLocalGroup(localGroup.body, seq);
+    }
+
     async function load() {
+        if (isDesktop) {
+            loadDesktop();
+            return;
+        }
+        var seq = ++loadSeq;
         skeleton();
         foot.textContent = DEFAULT_FOOT;
         try {
-            var data = await TcApi.listRecords();
+            var data = await TcApi.listRecords('cloud');
+            if (seq !== loadSeq) {
+                return;
+            }
             renderRecords(data.records || []);
         } catch (err) {
+            if (seq !== loadSeq) {
+                return;
+            }
             if (err.status === 401) {
                 loginState();
             } else {
@@ -230,6 +400,9 @@ window.TcHistory = (function () {
             drawer.setAttribute('aria-hidden', 'false');
         }
         document.body.classList.add('modal-open');
+        if (isDesktop && subtitle) {
+            subtitle.textContent = '云端历史与本地历史分开保存';
+        }
         requestAnimationFrame(function () {
             if (drawer) { drawer.classList.add('is-open'); }
             if (closeBtn) { closeBtn.focus(); }
@@ -259,8 +432,13 @@ window.TcHistory = (function () {
 
     // ==================== 删除确认 ====================
 
-    function showConfirm(record, li, delButton) {
-        pendingDelete = { record: record, li: li, button: delButton };
+    function showConfirm(record, li, delButton, source) {
+        pendingDelete = {
+            record: record,
+            li: li,
+            button: delButton,
+            source: source === 'local' ? 'local' : 'cloud'
+        };
         confirmFocus = document.activeElement;
         confirmTitle.textContent = '删除这条记录？';
         confirmText.textContent = '删除后无法恢复。这条记录是 ' + record.char_count + ' 字。';
@@ -283,8 +461,8 @@ window.TcHistory = (function () {
         confirmFocus = null;
     }
 
-    function askDelete(record, li, delButton) {
-        showConfirm(record, li, delButton);
+    function askDelete(record, li, delButton, source) {
+        showConfirm(record, li, delButton, source);
     }
 
     async function doDelete() {
@@ -292,10 +470,12 @@ window.TcHistory = (function () {
             return;
         }
         var target = pendingDelete;
+        var source = target.source === 'local' ? 'local' : 'cloud';
         confirmOk.disabled = true;
         confirmOk.textContent = '删除中…';
         try {
-            await TcApi.deleteRecord(target.record.id);
+            await TcApi.deleteRecord(target.record.id, source);
+            var list = target.li && target.li.parentNode;
             if (target.li && target.li.parentNode) {
                 target.li.parentNode.removeChild(target.li);
             }
@@ -303,9 +483,16 @@ window.TcHistory = (function () {
             if (window.TcToast) {
                 TcToast('已删除这条记录');
             }
-            var list = body.querySelector('.history-list');
             if (list && !list.children.length) {
-                emptyState();
+                if (isDesktop) {
+                    var groupBody = list.parentNode;
+                    if (groupBody) {
+                        groupBody.replaceChildren();
+                        groupEmpty(groupBody, source);
+                    }
+                } else {
+                    emptyState();
+                }
             }
         } catch (err) {
             confirmOk.disabled = false;
@@ -333,6 +520,13 @@ window.TcHistory = (function () {
         confirmModal.addEventListener('click', function (event) {
             if (event.target === confirmModal) {
                 hideConfirm();
+            }
+        });
+    }
+    if (isDesktop && Desktop && Desktop.onAccountChange) {
+        Desktop.onAccountChange(function () {
+            if (isOpen) {
+                loadDesktop();
             }
         });
     }

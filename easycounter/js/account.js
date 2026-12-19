@@ -3,6 +3,15 @@ let isLoggedIn = false;
 let isGuest = false;      // 是否游客账号
 let currentUser = null;
 
+// 桌面端（EasyClassDesktop 壳）检测：非桌面环境 ECDesktop 不存在，保持原线上行为
+function isDesktopApp() {
+    return !!(window.ECDesktop && window.ECDesktop.isDesktop);
+}
+
+function isDesktopLocal() {
+    return !!(window.ECDesktop && typeof window.ECDesktop.isLocal === 'function' && window.ECDesktop.isLocal());
+}
+
 // 获取API基础路径
 function getEasyCoreApiPath() {
     const pathname = window.location.pathname;
@@ -35,7 +44,7 @@ async function fetchUserInfo() {
                 currentUser = data.user;
                 isGuest = !!(data.user.is_guest);
                 updateAccountUI();
-                fetchAndRenderCloudLists();
+                if (!isDesktopLocal()) fetchAndRenderCloudLists();
             } else {
                 isLoggedIn = false;
                 isGuest = false;
@@ -54,6 +63,9 @@ async function fetchUserInfo() {
         isGuest = false;
         currentUser = null;
         updateAccountUI();
+    } finally {
+        // 桌面本地模式：名单来自本地数据核，不依赖登录态，始终刷新
+        if (isDesktopLocal()) fetchAndRenderCloudLists();
     }
 }
 
@@ -108,6 +120,8 @@ function updateAccountUI() {
         if (accountLoggedOut) accountLoggedOut.classList.remove('hidden');
         if (saveCloudNamesBtn) saveCloudNamesBtn.classList.add('hidden');
     }
+    // 本地桌面模式：保存到本地名单不依赖登录态
+    if (isDesktopLocal() && saveCloudNamesBtn) saveCloudNamesBtn.classList.remove('hidden');
 }
 
 // 登出（游客登出 = 放弃数据，先确认）
@@ -126,7 +140,8 @@ async function handleLogout() {
             updateAccountUI();
             
             const cloudListSection = document.getElementById('cloudListSection');
-            if (cloudListSection) cloudListSection.classList.add('hidden');
+            if (cloudListSection && !isDesktopLocal()) cloudListSection.classList.add('hidden');
+            if (isDesktopLocal()) fetchAndRenderCloudLists();
             
             showCustomAlert('已成功登出', '提示');
         } else {
@@ -138,8 +153,16 @@ async function handleLogout() {
     }
 }
 
-// 登录跳转（游客升级正式账号走 SSO）
+// 登录跳转（游客升级正式账号走 SSO）；桌面端打开账号中心模态，不整页跳转
 function handleLogin() {
+    if (window.ECDesktop && typeof window.ECDesktop.handleLogin === 'function') {
+        window.ECDesktop.handleLogin(getEasyCoreApiPath() + 'login');
+        return;
+    }
+    if (window.ECDesktop && typeof window.ECDesktop.openAccount === 'function') {
+        window.ECDesktop.openAccount();
+        return;
+    }
     window.location.href = getEasyCoreApiPath() + 'login';
 }
 
@@ -438,6 +461,95 @@ function initTabs() {
             }
         });
     });
+}
+
+// ==================== 桌面端（EasyClassDesktop）适配 ====================
+
+// 本地名单模态选中后：刷新设置页本地名单；若新建计票弹窗开着，切到名单来源并选中该名单
+function handleDesktopLocalListSelected(list) {
+    if (!isDesktopLocal()) return;
+    fetchAndRenderCloudLists();
+    const modal = document.getElementById('createTaskModal');
+    if (modal && modal.classList.contains('show')) {
+        if (typeof switchCreateSource === 'function') switchCreateSource('cloud');
+        if (typeof loadCloudListsForCreate === 'function') {
+            loadCloudListsForCreate(list && list.id != null ? list.id : null);
+        }
+    }
+}
+
+// 本地名单内容变化（例如在编辑名单里保存到本地名单）后刷新相关下拉与列表
+function refreshDesktopLocalLists() {
+    if (!isDesktopLocal()) return;
+    fetchAndRenderCloudLists();
+    const modal = document.getElementById('createTaskModal');
+    if (modal && modal.classList.contains('show')) {
+        const select = document.getElementById('createTaskCloudList');
+        const current = select && select.value ? select.value : null;
+        if (typeof loadCloudListsForCreate === 'function') loadCloudListsForCreate(current);
+    }
+}
+
+// 桌面模式初始化：在 ECDesktop.ready 完成后调用（见 events.js）
+function initDesktopIntegration() {
+    if (!isDesktopApp() || window.__ecDesktopIntegrationBound) return;
+    window.__ecDesktopIntegrationBound = true;
+
+    // 账号中心关闭后刷新用户信息与名单列表
+    window.addEventListener('ec-account-changed', function () {
+        fetchUserInfo();
+    });
+
+    // 本地名单模态选中名单（desktop.js 派发）
+    window.addEventListener('ec-local-list-selected', function (ev) {
+        handleDesktopLocalListSelected(ev ? ev.detail : null);
+    });
+
+    // 桌面端暂不支持从易点名网页导入（需要跳出到云端站点）
+    const randamerBtn = document.getElementById('createRandamerImportBtn');
+    if (randamerBtn) randamerBtn.classList.add('hidden');
+
+    if (!isDesktopLocal()) return;
+
+    const openLocalLists = function () {
+        if (window.ECDesktop && typeof window.ECDesktop.openLocalLists === 'function') {
+            window.ECDesktop.openLocalLists();
+        }
+    };
+
+    const manageBtn = document.getElementById('manageLocalListsBtn');
+    if (manageBtn) {
+        manageBtn.classList.remove('hidden');
+        manageBtn.addEventListener('click', openLocalLists);
+    }
+    const manageCreateBtn = document.getElementById('manageLocalListsFromCreateBtn');
+    if (manageCreateBtn) {
+        manageCreateBtn.classList.remove('hidden');
+        manageCreateBtn.addEventListener('click', openLocalLists);
+    }
+
+    const setText = function (id, text) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+    setText('cloudListTitle', '本地名单');
+    setText('cloudListEmptyTitle', '暂无本地名单');
+    setText('cloudListEmptyDesc', '点击「管理本地名单」创建');
+    setText('createSourceCloud', '选择本地名单');
+    setText('createCloudListHint', '本地名单保存在本机，可在「管理本地名单」中维护。绑定名单后，名单增删人会同步到本次计票，票数按姓名保留。');
+
+    const outSpan = document.querySelector('#accountLoggedOut .account-logged-out-text span');
+    if (outSpan) outSpan.textContent = '本地模式无需登录，可直接使用下方本地名单';
+    const saveNamesBtn = document.getElementById('saveCloudNamesBtn');
+    if (saveNamesBtn) saveNamesBtn.classList.remove('hidden');
+    const saveBtnSpan = document.querySelector('#saveCloudNamesBtn span');
+    if (saveBtnSpan) saveBtnSpan.textContent = '保存到本地名单';
+    const saveModalTitle = document.querySelector('#saveCloudNamesModal .prompt-title');
+    if (saveModalTitle) saveModalTitle.textContent = '保存到本地名单';
+    const createDesc = document.querySelector('#createNewListOption .save-cloud-option-desc');
+    if (createDesc) createDesc.textContent = '创建新的本地名单';
+    const overwriteDesc = document.querySelector('#overwriteListOption .save-cloud-option-desc');
+    if (overwriteDesc) overwriteDesc.textContent = '选择一个已有的本地名单覆盖';
 }
 
 // 初始化账户系统集成

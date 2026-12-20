@@ -781,6 +781,83 @@
             flex-shrink: 0;
         }
 
+        /* 官方 Windows 客户端下载入口：仅电脑端（>768px）显示 */
+        .desktop-download {
+            display: none;
+        }
+
+        @media (min-width: 769px) {
+            .desktop-download {
+                display: block;
+                max-width: var(--max-width);
+                margin: 0 auto;
+                padding: var(--section-padding) 24px 0;
+            }
+        }
+
+        .download-card {
+            display: flex;
+            align-items: center;
+            gap: 24px;
+            padding: 28px 32px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-secondary);
+            border-radius: 8px;
+            transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
+        }
+
+        .download-card:hover {
+            border-color: var(--border-color-hover);
+            transform: translateY(-2px);
+            box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4);
+        }
+
+        .download-icon {
+            width: 56px;
+            height: 56px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 8px;
+            background: var(--accent-primary-dim);
+            color: var(--accent-primary);
+        }
+
+        .download-icon svg {
+            width: 32px;
+            height: 32px;
+            fill: currentColor;
+        }
+
+        .download-body {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .download-title {
+            font-size: 22px;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+
+        .download-desc {
+            font-size: 14px;
+            line-height: 1.7;
+            color: var(--text-secondary);
+        }
+
+        .download-btn {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+
+        .download-btn svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+        }
+
         .footer {
             background: var(--footer-bg);
             border-top: 1px solid var(--border-color);
@@ -838,6 +915,21 @@
 
         .footer-link:hover {
             color: var(--accent-primary);
+        }
+
+        .footer-contact {
+            max-width: var(--max-width);
+            margin: 24px auto 0;
+            text-align: center;
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+
+        .footer-qq {
+            color: var(--accent-primary);
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            user-select: all;
         }
 
         @media (max-width: 768px) {
@@ -973,6 +1065,22 @@
         <div class="scan-line" id="scanLine"></div>
     </section>
 
+    <section class="desktop-download" id="desktopDownload" aria-label="官方 Windows 客户端下载">
+        <div class="download-card">
+            <div class="download-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M3,5.5L10.5,4.5V11.5H3V5.5M11.6,4.3L21,3V11.5H11.6V4.3M3,12.6H10.5V19.5L3,18.5V12.6M11.6,12.6H21V21L11.6,19.7V12.6Z"/></svg>
+            </div>
+            <div class="download-body">
+                <h2 class="download-title">EasyClass 课易 Windows 客户端</h2>
+                <p class="download-desc">官方桌面应用中心，集合易点名、易计票、易排座、易任务、易积分、易字数等工具，支持本地离线使用与云端同步。</p>
+            </div>
+            <a class="btn btn-primary download-btn" href="https://drive.zhrhello.top/EasyClass" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>
+                下载 Windows 客户端
+            </a>
+        </div>
+    </section>
+
     <section class="products" id="products">
         <div class="section-header">
             <h2 class="section-title">实用工具</h2>
@@ -1094,6 +1202,7 @@
                 <a href="easytextcounter/" class="footer-link" target="_blank" rel="noopener noreferrer">易字数</a>
             </div>
         </div>
+        <div class="footer-contact">QQ群：<span class="footer-qq">602193270</span></div>
     </footer>
 
     <script>

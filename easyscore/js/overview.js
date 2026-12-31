@@ -4,9 +4,10 @@ import { apiGet } from './api.js';
 import { toast, escapeHtml } from './ui.js';
 import { cmpName } from './pinyin.js';
 
-let ovFilter, ovCards, ovTableWrap, ovFrom, ovTo, ovRangeHint, ovArchived;
+let ovFilter, ovCards, ovTableWrap, ovFrom, ovTo, ovRangeHint, ovArchived, ovPostOffset;
 let currentDays = 30;   // 默认 30 天
 let includeArchived = false;   // 「包括已归档数据」：统计范围是否含已归档周期
+let postOffset = false;   // 「抵扣后再排名」：直接使用抵扣后数据库内实际分数
 
 export function initOverview(refs) {
   ovFilter = refs.ovFilter;
@@ -16,6 +17,7 @@ export function initOverview(refs) {
   ovTo = refs.ovTo;
   ovRangeHint = document.getElementById('ovRangeHint');
   ovArchived = document.getElementById('ovArchived');
+  ovPostOffset = document.getElementById('ovPostOffset');
 
   ovFilter.querySelectorAll('.qbtn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -34,6 +36,13 @@ export function initOverview(refs) {
     includeArchived = ovArchived.checked;
     ovArchived.addEventListener('change', () => {
       includeArchived = ovArchived.checked;
+      renderOverview();
+    });
+  }
+  if (ovPostOffset) {
+    postOffset = ovPostOffset.checked;
+    ovPostOffset.addEventListener('change', () => {
+      postOffset = ovPostOffset.checked;
       renderOverview();
     });
   }
@@ -68,6 +77,7 @@ function paintRangeHint() {
     text = '全部记录';
   }
   if (includeArchived) text += ' · 含归档';
+  if (postOffset) text += ' · 按抵扣后实际分';
   ovRangeHint.textContent = text;
 }
 
@@ -78,6 +88,7 @@ export function renderOverview() {
   if (r.from) params.set('from', r.from);
   if (r.to) params.set('to', r.to);
   if (includeArchived) params.set('include_archived', '1');
+  if (postOffset) params.set('post_offset', '1');
   apiGet('/easycore/api/score/tables/' + state.tableId + '/overview?' + params.toString())
     .then(data => draw(data.overview))
     .catch(e => toast(e.message, true));

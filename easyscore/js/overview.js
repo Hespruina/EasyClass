@@ -7,7 +7,7 @@ import { cmpName } from './pinyin.js';
 let ovFilter, ovCards, ovTableWrap, ovFrom, ovTo, ovRangeHint, ovArchived, ovPostOffset;
 let currentDays = 30;   // 默认 30 天
 let includeArchived = false;   // 「包括已归档数据」：统计范围是否含已归档周期
-let postOffset = false;   // 「抵扣后再排名」：直接使用抵扣后数据库内实际分数
+let postOffset = true;   // 「抵扣后再排名」：默认打开，直接使用抵扣后数据库内实际分数
 
 export function initOverview(refs) {
   ovFilter = refs.ovFilter;

@@ -233,7 +233,12 @@ if (isDesktopApp()) {
     const loadingTextEl = document.querySelector('.loading-text');
     if (loadingTextEl) loadingTextEl.textContent = '正在加载...';
     const homeBtnContainer = document.querySelector('.home-button-container');
-    if (homeBtnContainer) homeBtnContainer.style.display = 'none';
+    if (homeBtnContainer) {
+        homeBtnContainer.style.display = 'none';
+        // 隐藏「返回首页」后左下角会空出一档，把后面的按钮（背景音乐）左移补位，保持 50px 间距
+        const musicDockContainer = document.querySelector('.music-dock-container');
+        if (musicDockContainer) musicDockContainer.style.left = '120px';
+    }
 }
 
 // 构造原生 WebSocket URL（支持查询参数）
